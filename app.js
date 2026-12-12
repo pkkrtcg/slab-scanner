@@ -6,16 +6,69 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 const { NAMES } = Rules;
+const READY = "Line up the slab — label at the top";
+const SHORT = { t1: "Tier 1", t2: "Tier 2", t3: "Tier 3", misc: "Tier 4" };
 
 let lists = store.get("ss.lists", Rules.DEFAULT_LISTS);
 let slabs = store.get("ss.slabs", []);
 let psaCache = store.get("ss.psa", {});
 let settings = Object.assign({ defco: "PSA", sound: true, usepsa: true }, store.get("ss.settings", {}));
-let view = "t1";
+let view = "all";
 let psaAvailable = false;
 
+/* ---------------- photos (kept in IndexedDB, so they don't fill up normal storage) ---------------- */
+const photos = {};
+const photoDB = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open("slab-photos", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("p");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res) => { const t = db.transaction("p", mode); const out = fn(t.objectStore("p")); t.oncomplete = () => res(out && out.result); t.onerror = () => res(null); }); };
+  return {
+    put: (k, v) => tx("readwrite", s => s.put(v, k)).catch(() => {}),
+    del: k => tx("readwrite", s => s.delete(k)).catch(() => {}),
+    clear: () => tx("readwrite", s => s.clear()).catch(() => {}),
+    async loadAll() {
+      try {
+        const db = await open();
+        await new Promise(res => {
+          const t = db.transaction("p", "readonly"), st = t.objectStore("p");
+          const c = st.openCursor();
+          c.onsuccess = () => { const cur = c.result; if (cur) { photos[cur.key] = cur.value; cur.continue(); } };
+          t.oncomplete = res; t.onerror = res;
+        });
+      } catch (e) {}
+    }
+  };
+})();
+const PH = `<div class="ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8"/></svg></div>`;
+const img = s => photos[s.id] ? `<img alt="" src="${photos[s.id]}">` : PH;
+
+// Grab the whole slab inside the corner brackets as a small JPEG.
+const snap = document.createElement("canvas");
+function capturePhoto() {
+  try {
+    const v = $("video"); if (!v.videoWidth) return "";
+    const vw = v.videoWidth, vh = v.videoHeight;
+    const box = $("cam").getBoundingClientRect(), g = $("frame").getBoundingClientRect();
+    const scale = Math.max(box.width / vw, box.height / vh);
+    const offX = (vw * scale - box.width) / 2, offY = (vh * scale - box.height) / 2;
+    const sx = (g.left - box.left + offX) / scale, sy = (g.top - box.top + offY) / scale;
+    const sw = g.width / scale, sh = g.height / scale;
+    snap.width = 360; snap.height = Math.round(360 * sh / sw);
+    snap.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, snap.width, snap.height);
+    return snap.toDataURL("image/jpeg", 0.78);
+  } catch (e) { return ""; }
+}
+
 /* ---------------- status & feedback ---------------- */
-function status(msg, err) { $("status").textContent = msg; $("status").className = err ? "err" : ""; }
+function status(msg, err, busy) {
+  const h = $("hint"); h.hidden = false;
+  h.className = err ? "err" : "";
+  h.innerHTML = (busy ? '<span class="dot"></span>' : "") + esc(msg);
+}
 let audio;
 function beep() {
   if (!settings.sound) return;
@@ -34,7 +87,6 @@ function flash() { const f = $("flash"); f.classList.add("on"); requestAnimation
 
 /* ---------------- tiering ---------------- */
 function buildSlab(info) {
-  // info: {cert, company, grade, gradeWord, name, set, year, desc, number, source}
   const text = [info.year, info.set, info.number ? "#" + info.number : "", info.name, info.desc].join(" ");
   const parsed = Rules.parseText(text, lists);
   return {
@@ -54,196 +106,272 @@ function buildSlab(info) {
     override: null
   };
 }
+function reparse(s) { const p = Rules.parseText([s.year, s.set, s.number ? "#" + s.number : "", s.name, s.desc].join(" "), lists); s.franchise = p.franchise; s.flags = p.flags; }
 function placed(s) {
   const r = Rules.classify(s, lists);
-  return s.override ? { tier: s.override, why: "Moved by hand (rules said " + NAMES[r.tier] + ")" } : r;
+  return s.override ? { tier: s.override, why: "Moved by hand (rules said " + NAMES[r.tier] + ": " + r.why + ")" } : r;
 }
 function save() { store.set("ss.slabs", slabs); }
 
-/* ---------------- PSA lookup ---------------- */
+/* ---------------- PSA lookup ----------------
+   Two ways: a server function at api/psa (Vercel), or straight from the phone with the
+   user's own PSA token, which is kept only in this phone's storage (never in the code). */
+let psaToken = store.get("ss.psatoken", "");
+let psaState = "";   // "", "ok", "blocked", "badtoken", "limit"
+function psaText() {
+  if (!settings.usepsa) return "PSA lookup is switched off.";
+  if (psaAvailable) return "PSA lookup is on (server).";
+  if (!psaToken) return "Paste your PSA API token above to look up each cert on PSA.";
+  return { ok: "PSA lookup is working.", blocked: "PSA refused the request from this browser. Label reading is used instead.",
+    badtoken: "PSA rejected the token. Check it was pasted in full.", limit: "PSA's daily lookup limit is used up. Try again tomorrow." }[psaState]
+    || "PSA token saved. It's checked on your next scan.";
+}
 async function checkPsa() {
   try {
     const r = await fetch("api/psa?ping=1", { cache: "no-store" });
     if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) throw new Error("no api");
-    const j = await r.json();
-    psaAvailable = !!j.ok;
+    psaAvailable = !!(await r.json()).ok;
   } catch (e) { psaAvailable = false; }
-  $("psaPill").textContent = psaAvailable && settings.usepsa ? "PSA lookup: on" : "PSA lookup: off";
+  $("psaPill").textContent = psaText();
+}
+function psaShape(c) {
+  return { cert: String(c.CertNumber), year: c.Year || "", brand: c.Brand || "", category: c.Category || "",
+    number: c.CardNumber || "", subject: c.Subject || "", variety: c.Variety || "", grade: c.CardGrade || "",
+    gradeDescription: c.GradeDescription || "", population: c.TotalPopulation ?? null };
 }
 async function psaLookup(cert) {
   if (psaCache[cert]) return psaCache[cert];
-  const r = await fetch("api/psa?cert=" + encodeURIComponent(cert));
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error("PSA " + r.status);
-  const j = await r.json();
+  let j;
+  if (psaAvailable) {
+    const r = await fetch("api/psa?cert=" + encodeURIComponent(cert));
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error("PSA " + r.status);
+    j = await r.json();
+  } else {
+    let r;
+    try {
+      r = await fetch("https://api.psacard.com/publicapi/cert/GetByCertNumber/" + encodeURIComponent(cert),
+        { headers: { Authorization: "bearer " + psaToken } });
+    } catch (e) { psaState = "blocked"; $("psaPill").textContent = psaText(); throw e; }
+    if (r.status === 401 || r.status === 403) { psaState = "badtoken"; $("psaPill").textContent = psaText(); throw new Error("token"); }
+    if (r.status === 429) { psaState = "limit"; $("psaPill").textContent = psaText(); throw new Error("limit"); }
+    if (r.status === 404 || r.status === 204) return null;
+    if (!r.ok) throw new Error("PSA " + r.status);
+    const body = await r.json();
+    psaState = "ok"; $("psaPill").textContent = psaText();
+    if (!body || !body.PSACert || !body.PSACert.CertNumber) return null;
+    j = psaShape(body.PSACert);
+  }
   psaCache[cert] = j; store.set("ss.psa", psaCache);
   return j;
 }
-async function enrich(slab) {
-  if (!psaAvailable || !settings.usepsa || !slab.cert) return;
+const psaReady = () => settings.usepsa && (psaAvailable || psaToken);
+async function enrich(slab, loud) {
+  if (!psaReady() || !slab.cert) { if (loud) status("Add your PSA token in settings first.", true); return; }
   if (slab.grade.company && slab.grade.company !== "PSA") return;
   try {
     const p = await psaLookup(slab.cert);
-    if (!p) { if (slab.source === "camera") status("PSA has no record of cert " + slab.cert + " — check the number.", true); return; }
+    if (!p) { slab.psaMissing = true; save(); render(); if (loud) status("PSA has no record of cert " + slab.cert + ". Check the number.", true); return; }
     const gm = String(p.grade || "").match(/(10|[1-9](?:\.5)?)\s*$/);
-    const fresh = buildSlab({
-      cert: slab.cert, company: "PSA", grade: gm ? gm[1] : slab.grade.grade,
+    const auth = /auth/i.test(p.grade || "");
+    const upd = buildSlab({
+      cert: slab.cert, company: "PSA", grade: gm ? gm[1] : auth ? "A" : slab.grade.grade,
       gradeWord: String(p.grade || "").replace(/(10|[1-9](\.5)?)\s*$/, "").trim(), gradeSure: true,
-      name: p.subject || slab.name, set: p.brand || slab.set, year: p.year || slab.year,
+      name: p.subject || slab.name, set: [p.brand].filter(Boolean).join(" ") || slab.set, year: p.year || slab.year,
       number: p.number || "", desc: [p.category, p.variety].filter(Boolean).join(" "), source: "PSA"
     });
-    fresh.at = slab.at; fresh.override = slab.override;
+    upd.id = slab.id; upd.at = slab.at; upd.override = slab.override; upd.certSure = true;
     const i = slabs.findIndex(s => s.id === slab.id);
-    if (i >= 0) { slabs[i] = fresh; save(); render(); if (lastId === fresh.id) showLast(fresh); }
-  } catch (e) { /* lookup failed; keep what the label said */ }
+    if (i >= 0) { slabs[i] = upd; save(); render(); }
+    if (loud) status("Updated from PSA: " + upd.name);
+    return upd;
+  } catch (e) { if (loud) status("PSA lookup failed. " + psaText(), true); }
 }
 
 /* ---------------- adding ---------------- */
-let lastId = null;
-function addSlab(info) {
+function addSlab(info, photo) {
   if (info.cert) {
     const dupe = slabs.find(s => s.cert === info.cert);
-    if (dupe) { status("Already scanned: " + dupe.name + " (cert " + dupe.cert + ")"); return null; }
+    if (dupe) { status("Already scanned: " + dupe.name); return null; }
   }
   const s = buildSlab(info);
   slabs.unshift(s); save();
-  lastId = s.id; showLast(s);
-  view = placed(s).tier; render();
-  enrich(s);
+  if (photo) { photos[s.id] = photo; photoDB.put(s.id, photo); }
+  render(); toast(s);
+  enrich(s).then(u => { if (u && $("toast").classList.contains("show")) toast(u); });
   return s;
 }
-function showLast(s) {
-  const p = placed(s), el = $("last");
-  el.className = p.tier; el.hidden = false;
-  el.innerHTML = `<b>${esc(NAMES[p.tier])}</b><div>${esc(s.name)}${s.set ? " · " + esc(s.set) : ""}</div>
-    <div class="gbig">${s.grade.grade ? esc(gradeText(s)) : "Grade not read"}</div>
-    <div class="g">${s.cert ? "cert " + esc(s.cert) : "no cert"}${s.certSure === false ? " · <strong>check this number</strong>" : ""}${s.source === "PSA" ? " · PSA verified" : ""} <button class="mini" data-name="${esc(s.id)}">Fix name</button><button class="mini" data-cert="${esc(s.id)}">Fix cert</button></div>
-    <div class="note">${esc(p.why)}</div>`;
+let toastTimer;
+function toast(s) {
+  const p = placed(s), t = $("toast");
+  t.innerHTML = `${img(s)}<div><b>${esc(s.name)}</b><small>${esc([s.set, s.cert ? "cert " + s.cert : ""].filter(Boolean).join(" · "))}</small>
+    <div style="margin-top:6px"><span class="tier ${p.tier}">${esc(SHORT[p.tier])}</span>${cautionTag(s)}</div></div>
+    <span class="grade num${s.grade.grade && s.grade.sure !== false ? "" : " warn"}">${esc(gradeShort(s))}</span>`;
+  t.classList.add("show"); t.onclick = () => openDetail(s.id);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
 }
 
 /* ---------------- list ---------------- */
 const GRADES = ["", "10", "9.5", "9", "8.5", "8", "7.5", "7", "6.5", "6", "5.5", "5", "4.5", "4", "3.5", "3", "2.5", "2", "1.5", "1", "A"];
-function gradeText(s, short) {
+const cautionTag = s => Rules.caution(s) ? ' <span class="caution">⚠ ' + Rules.CAUTION + '</span>' : "";
+function gradeShort(s) {
   const g = s.grade;
-  if (g.grade === "A") return (g.company || "") + " Authentic";
-  return [g.company, short ? "" : g.word, g.grade].filter(Boolean).join(" ") + (g.edited ? " (set by hand)" : "");
+  if (!g.grade) return (g.company || "") + " ?";
+  if (g.grade === "A") return (g.company || "") + " AUTH";
+  return [g.company, g.grade].filter(Boolean).join(" ");
 }
 function certLink(s) {
   const n = String(s.cert || "").replace(/\D/g, ""), co = (s.grade.company || "").toUpperCase();
   if (n.length < 5) return "";
-  if (co === "PSA") return `<a href="https://www.psacard.com/cert/${n}" target="_blank" rel="noopener">PSA cert page</a>`;
-  if (co === "CGC") return `<a href="https://www.cgccards.com/certlookup/${n}/" target="_blank" rel="noopener">CGC cert page</a>`;
+  if (co === "PSA") return `<a class="btn soft" href="https://www.psacard.com/cert/${n}" target="_blank" rel="noopener">View cert on PSA</a>`;
+  if (co === "CGC") return `<a class="btn soft" href="https://www.cgccards.com/certlookup/${n}/" target="_blank" rel="noopener">View cert on CGC</a>`;
   return "";
 }
 function render() {
-  const groups = { t1: [], t2: [], misc: [] };
+  const groups = { t1: [], t2: [], t3: [], misc: [] };
   for (const s of slabs) groups[placed(s).tier].push(s);
-  $("n1").textContent = groups.t1.length; $("n2").textContent = groups.t2.length; $("n3").textContent = groups.misc.length;
-  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.t === view));
-  const items = groups[view];
+  $("nAll").textContent = slabs.length; $("n1").textContent = groups.t1.length; $("n2").textContent = groups.t2.length; $("n3").textContent = groups.t3.length; $("n4").textContent = groups.misc.length;
+  $("count").textContent = slabs.length + (slabs.length === 1 ? " slab" : " slabs");
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.t === view));
+  const items = view === "all" ? slabs : groups[view];
   $("list").innerHTML = items.length ? items.map(s => {
     const p = placed(s);
-    const meta = [s.set, s.number ? "#" + s.number : "", s.cert ? "cert " + s.cert + (s.certSure === false ? " (check)" : "") : "", s.source === "PSA" ? "PSA verified" : ""].filter(Boolean).join(" · ");
-    return `<div class="item">
-      <div class="top"><span class="gb${s.grade.grade ? "" : " none"}">${esc(s.grade.grade ? gradeText(s, true) : "No grade")}</span><div class="nm">${esc(s.name)}</div></div>
-      ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
-      <div class="why">${esc(p.why)}</div>
-      <div class="acts">
-        <select data-id="${esc(s.id)}" aria-label="Move slab">${["auto", "t1", "t2", "misc"].map(t => `<option value="${t}"${(s.override || "auto") === t ? " selected" : ""}>${t === "auto" ? "Auto tier" : "Move to " + NAMES[t]}</option>`).join("")}</select>
-        <select data-grade="${esc(s.id)}" aria-label="Set grade">${GRADES.map(g => `<option value="${g}"${String(s.grade.grade) === g ? " selected" : ""}>${g === "" ? "Grade ?" : g === "A" ? "Authentic" : "Grade " + g}</option>`).join("")}</select>
-        <button data-name="${esc(s.id)}">Fix name</button>
-        <button data-cert="${esc(s.id)}">Fix cert</button>
-        <button data-del="${esc(s.id)}">Remove</button>
-        ${certLink(s)}
-      </div></div>`;
-  }).join("") : `<div class="empty">No ${NAMES[view]} slabs yet.</div>`;
+    const flagged = s.certSure === false || !s.grade.grade || s.grade.sure === false;
+    return `<button class="row" data-open="${esc(s.id)}">
+      ${img(s)}
+      <div>
+        <div class="nm">${esc(s.name)}</div>
+        <div class="sub">${esc([s.set, s.number ? "#" + s.number : ""].filter(Boolean).join(" · ") || "—")}</div>
+        <div class="sub2">${s.cert ? "Cert " + esc(s.cert) : "No cert"}${flagged ? ' · <span class="flag">check</span>' : ""}${s.source === "PSA" ? " · PSA verified" : ""}</div>${Rules.caution(s) ? '<div class="sub2">' + cautionTag(s) + '</div>' : ""}
+      </div>
+      <div class="side"><span class="grade num${s.grade.grade && s.grade.sure !== false ? "" : " warn"}">${esc(gradeShort(s))}</span><span class="tier ${p.tier}">${esc(SHORT[p.tier])}</span></div>
+    </button>`;
+  }).join("") : `<div class="empty">${slabs.length ? "Nothing in " + esc(NAMES[view]) + " yet." : "Scanned slabs show up here."}</div>`;
 }
-document.querySelector(".tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { view = b.dataset.t; render(); } });
-$("list").addEventListener("change", e => {
-  const gid = e.target.dataset.grade;
-  if (gid) { const s = slabs.find(x => x.id === gid); s.grade.grade = e.target.value; s.grade.sure = true; s.grade.word = ""; s.grade.edited = true; if (!s.grade.company) s.grade.company = settings.defco; save(); render(); if (lastId === s.id) showLast(s); return; }
-  const id = e.target.dataset.id; if (!id) return; const s = slabs.find(x => x.id === id); s.override = e.target.value === "auto" ? null : e.target.value; save(); render(); });
-function fixCert(id) {
-  const s = slabs.find(x => x.id === id); if (!s) return;
-  const v = window.prompt("Cert number for " + s.name, s.cert || "");
-  if (v == null) return;
-  const n = v.replace(/\D/g, "");
-  if (n.length < 5) { status("That doesn't look like a cert number.", true); return; }
-  if (slabs.some(x => x !== s && x.cert === n)) { status("Cert " + n + " is already in your list.", true); return; }
-  s.cert = n; s.certSure = true; save(); render(); if (lastId === s.id) showLast(s);
-  status("Cert updated to " + n + ".");
-  enrich(s);
-}
-function fixName(id) {
-  const s = slabs.find(x => x.id === id); if (!s) return;
-  const v = window.prompt("Card name (as on the label)", s.name || "");
-  if (v == null || !v.trim()) return;
-  s.name = v.trim();
-  const p = Rules.parseText([s.year, s.set, s.name, s.desc].join(" "), lists);
-  s.franchise = p.franchise; s.flags = p.flags;
-  save(); render(); if (lastId === s.id) showLast(s);
-  status("Name updated — tier re-checked.");
-}
-$("last").addEventListener("click", e => { if (e.target.dataset.name) return fixName(e.target.dataset.name); const id = e.target.dataset.cert; if (id) fixCert(id); });
-$("list").addEventListener("click", e => { if (e.target.dataset.name) return fixName(e.target.dataset.name); if (e.target.dataset.cert) return fixCert(e.target.dataset.cert); const id = e.target.dataset.del; if (!id) return; slabs = slabs.filter(x => x.id !== id); save(); render(); });
+document.querySelector(".seg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { view = b.dataset.t; render(); } });
+$("list").addEventListener("click", e => { const r = e.target.closest("[data-open]"); if (r) openDetail(r.dataset.open); });
 
-/* ---------------- manual add ---------------- */
+/* ---------------- sheet ---------------- */
+const sheet = $("sheet");
+function setSheet(open) { sheet.classList.toggle("open", open); $("expand").innerHTML = open ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 15l6-6 6 6"/></svg>'; }
+$("expand").addEventListener("click", () => setSheet(!sheet.classList.contains("open")));
+$("grab").addEventListener("click", () => setSheet(!sheet.classList.contains("open")));
+let dragY = null;
+$("grab").addEventListener("touchstart", e => { dragY = e.touches[0].clientY; }, { passive: true });
+$("grab").addEventListener("touchend", e => { if (dragY == null) return; const dy = e.changedTouches[0].clientY - dragY; if (Math.abs(dy) > 30) setSheet(dy < 0); dragY = null; });
+
+/* ---------------- modals ---------------- */
+function showModal(id, on) { const m = $(id); m.classList.toggle("show", on); m.setAttribute("aria-hidden", !on); }
+document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target === m || e.target.closest("[data-close]")) showModal(m.id, false); }));
+
+function openDetail(id) {
+  const s = slabs.find(x => x.id === id); if (!s) return;
+  const p = placed(s);
+  $("dTitle").textContent = s.name;
+  $("dBody").innerHTML = `
+    ${photos[s.id] ? `<img class="photo" alt="Photo of the slab" src="${photos[s.id]}">` : ""}
+    <div class="fields">
+      <div class="field"><label for="fName">Card name</label><input id="fName" value="${esc(s.name)}"></div>
+      <div class="field"><label for="fSet">Set</label><input id="fSet" value="${esc(s.set)}"></div>
+      <div class="two">
+        <div class="field"><label for="fCert">Cert number${s.certSure === false ? ' <span class="flag">· check</span>' : ""}</label><input id="fCert" inputmode="numeric" value="${esc(s.cert)}"></div>
+        <div class="field"><label for="fGrade">${esc(s.grade.company || settings.defco)} grade${s.grade.grade && s.grade.sure !== false ? "" : ' <span class="flag">· check</span>'}</label>
+          <select id="fGrade">${GRADES.map(g => `<option value="${g}"${String(s.grade.grade) === g ? " selected" : ""}>${g === "" ? "Not set" : g === "A" ? "Authentic" : g}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label for="fTier">Tier</label>
+        <select id="fTier">${["auto", "t1", "t2", "t3", "misc"].map(t => `<option value="${t}"${(s.override || "auto") === t ? " selected" : ""}>${t === "auto" ? "Automatic (" + NAMES[Rules.classify(s, lists).tier] + ")" : NAMES[t]}</option>`).join("")}</select></div>
+      ${Rules.caution(s) ? '<div class="why cwarn"><b>⚠ ' + Rules.CAUTION + '</b>EX era holo (2003–2007). These are hard to judge, so check the card closely before buying.</div>' : ""}
+      <div class="why"><b>Why ${esc(NAMES[p.tier])}</b>${esc(p.why)}</div>
+    </div>
+    <div class="acts">
+      <button class="btn primary" id="fSave">Save changes</button>
+      ${(s.grade.company || settings.defco) === "PSA" && s.cert ? '<button class="btn soft" id="fPsa">' + (s.source === "PSA" ? "Refresh from PSA" : "Get details from PSA") + '</button>' : ""}
+      ${certLink(s)}
+      <button class="btn danger" id="fDel">Remove slab</button>
+    </div>`;
+  $("fSave").onclick = () => {
+    const n = $("fCert").value.replace(/\D/g, "");
+    if (n && slabs.some(x => x !== s && x.cert === n)) { $("fCert").setCustomValidity("Already in your list"); $("fCert").reportValidity(); return; }
+    if (n !== s.cert) { s.cert = n; s.certSure = true; }
+    if ($("fName").value.trim()) s.name = $("fName").value.trim();
+    s.set = $("fSet").value.trim();
+    const g = $("fGrade").value;
+    if (g !== String(s.grade.grade)) { s.grade.grade = g; s.grade.word = ""; s.grade.edited = true; if (!s.grade.company) s.grade.company = settings.defco; }
+    if (g) s.grade.sure = true;
+    s.override = $("fTier").value === "auto" ? null : $("fTier").value;
+    reparse(s); save(); render(); showModal("detail", false);
+  };
+  if ($("fPsa")) $("fPsa").onclick = async () => {
+    const n = $("fCert").value.replace(/\D/g, ""); if (n && n !== s.cert) { s.cert = n; delete psaCache[n]; }
+    $("fPsa").textContent = "Looking up…";
+    const u = await enrich(s, true); showModal("detail", false); if (u) openDetail(u.id);
+  };
+  $("fDel").onclick = () => {
+    if ($("fDel").dataset.armed) { slabs = slabs.filter(x => x.id !== s.id); delete photos[s.id]; photoDB.del(s.id); save(); render(); showModal("detail", false); }
+    else { $("fDel").dataset.armed = 1; $("fDel").textContent = "Tap again to remove"; }
+  };
+  showModal("detail", true);
+}
+
+/* ---------------- settings & tools ---------------- */
+$("gear").addEventListener("click", () => showModal("settings", true));
 $("add").addEventListener("click", () => {
   const v = $("manual").value.trim(); if (!v) return;
-  if (/^\d{5,12}$/.test(v)) {
-    if (!psaAvailable) { status("PSA lookup isn't set up, so a cert number alone can't be looked up. Type the label text instead.", true); return; }
-    addSlab({ cert: v, company: "PSA", name: "Looking up cert " + v + "…", source: "manual" });
-  } else {
-    const l = Label.readLabel(v.replace(/\s+(?=(GEM|MINT|NM|EX|VG)\b)/i, "\n"), settings.defco);
-    const typed = Rules.parseText(v, lists);
-    const gm = v.match(/\b(PSA|CGC|BGS|SGC|TAG)\s*(10|[1-9](?:\.5)?)\b/i);
-    addSlab({ ...l, name: v, desc: v, company: gm ? gm[1].toUpperCase() : l.company, grade: gm ? gm[2] : l.grade, year: typed.year, source: "manual" });
+  if (/^\d{7,10}$/.test(v.replace(/\s/g, ""))) {
+    const cert = v.replace(/\s/g, "");
+    if (!psaReady()) { $("manual").setCustomValidity("Add your PSA token below to look up a cert number"); $("manual").reportValidity(); return; }
+    const s = addSlab({ cert, certSure: true, company: "PSA", name: "Cert " + cert, source: "manual" });
+    $("manual").value = ""; showModal("settings", false); setSheet(true); return;
   }
-  $("manual").value = "";
+  const l = Label.readLabel(v.replace(/\s+(?=(GEM|MINT|NM|EX|VG)\b)/i, "\n"), settings.defco);
+  const typed = Rules.parseText(v, lists);
+  const gm = v.match(/\b(PSA|CGC|BGS|SGC|TAG)\s*(10|[1-9](?:\.5)?)\b/i);
+  const certM = v.match(/\b\d{7,10}\b/);
+  addSlab({ ...l, cert: certM ? certM[0] : l.cert, name: v, desc: v, company: gm ? gm[1].toUpperCase() : l.company, grade: gm ? gm[2] : l.grade, gradeSure: gm ? true : l.gradeSure, year: typed.year, source: "manual" });
+  $("manual").value = ""; showModal("settings", false); setSheet(true);
 });
 $("manual").addEventListener("keydown", e => { if (e.key === "Enter") $("add").click(); });
-
-/* ---------------- export ---------------- */
 function rows() {
-  return slabs.map(s => { const p = placed(s); return [NAMES[p.tier], s.name, s.set, s.year, s.number, s.grade.company, s.grade.grade, s.cert, p.why]; });
+  return slabs.map(s => { const p = placed(s); return [NAMES[p.tier], s.name, s.set, s.year, s.number, s.grade.company, s.grade.grade, s.cert, p.why, Rules.caution(s) ? Rules.CAUTION : ""]; });
 }
 $("csv").addEventListener("click", () => {
   const q = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
-  const csv = [["Tier", "Card", "Set", "Year", "Number", "Grader", "Grade", "Cert", "Reason"], ...rows()].map(r => r.map(q).join(",")).join("\n");
+  const csv = [["Tier", "Card", "Set", "Year", "Number", "Grader", "Grade", "Cert", "Reason", "Warning"], ...rows()].map(r => r.map(q).join(",")).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   a.download = "slabs-" + new Date().toLocaleDateString("en-CA") + ".csv";
   document.body.appendChild(a); a.click(); a.remove();
 });
 $("copy").addEventListener("click", async () => {
-  const txt = ["t1", "t2", "misc"].map(t => {
+  const txt = ["t1", "t2", "t3", "misc"].map(t => {
     const g = rows().filter(r => r[0] === NAMES[t]);
-    return `${NAMES[t]} (${g.length})\n` + g.map(r => `- ${r[1]}${r[2] ? " · " + r[2] : ""} · ${[r[5], r[6]].filter(Boolean).join(" ")}${r[7] ? " · cert " + r[7] : ""}`).join("\n");
+    return `${NAMES[t]} (${g.length})\n` + g.map(r => `- ${r[1]}${r[2] ? " · " + r[2] : ""} · ${[r[5], r[6]].filter(Boolean).join(" ")}${r[7] ? " · cert " + r[7] : ""}${r[9] ? " · ⚠ " + r[9].toUpperCase() : ""}`).join("\n");
   }).join("\n\n");
-  try { await navigator.clipboard.writeText(txt); status("List copied."); } catch (e) { status("Couldn't copy — try Export CSV.", true); }
+  try { await navigator.clipboard.writeText(txt); $("copy").textContent = "Copied"; } catch (e) { $("copy").textContent = "Couldn't copy"; }
+  setTimeout(() => { $("copy").textContent = "Copy list"; }, 2000);
 });
-let clearArmed = 0;
 $("clear").addEventListener("click", () => {
-  if (Date.now() - clearArmed < 3000) { slabs = []; save(); render(); $("last").hidden = true; status("Cleared."); $("clear").textContent = "Clear all"; clearArmed = 0; }
-  else { clearArmed = Date.now(); $("clear").textContent = "Tap again to clear"; setTimeout(() => { $("clear").textContent = "Clear all"; }, 3000); }
+  if ($("clear").dataset.armed) { slabs = []; for (const k in photos) delete photos[k]; photoDB.clear(); save(); render(); $("clear").textContent = "Clear all slabs"; delete $("clear").dataset.armed; showModal("settings", false); }
+  else { $("clear").dataset.armed = 1; $("clear").textContent = "Tap again to clear everything"; setTimeout(() => { $("clear").textContent = "Clear all slabs"; delete $("clear").dataset.armed; }, 3000); }
 });
-
-/* ---------------- settings ---------------- */
 $("defco").value = settings.defco; $("sound").checked = settings.sound; $("usepsa").checked = settings.usepsa;
 ["defco", "sound", "usepsa"].forEach(id => $(id).addEventListener("change", () => {
   settings = { defco: $("defco").value, sound: $("sound").checked, usepsa: $("usepsa").checked };
   store.set("ss.settings", settings); checkPsa();
 }));
+$("psatoken").value = psaToken;
+$("psatoken").addEventListener("change", () => { psaToken = $("psatoken").value.replace(/^\s*bearer\s+/i, "").replace(/\s/g, ""); $("psatoken").value = psaToken; store.set("ss.psatoken", psaToken); psaState = ""; $("psaPill").textContent = psaText(); });
 function fillLists() { $("lp").value = lists.pokemon.join("\n"); $("ld").value = lists.disney.join("\n"); $("lo").value = lists.onepiece.join("\n"); }
 function readLists() {
   const p = id => $(id).value.split("\n").map(s => s.trim()).filter(Boolean);
   lists = { pokemon: p("lp"), disney: p("ld"), onepiece: p("lo") };
-  store.set("ss.lists", lists); render();
+  store.set("ss.lists", lists); slabs.forEach(reparse); save(); render();
 }
 fillLists();
 ["lp", "ld", "lo"].forEach(id => $(id).addEventListener("change", readLists));
 $("restore").addEventListener("click", () => { lists = JSON.parse(JSON.stringify(Rules.DEFAULT_LISTS)); fillLists(); readLists(); });
 $("t2rules").textContent = Rules.T2.map(r => r[1]).join(" · ");
+$("t3rules").textContent = Rules.T3.map(r => r[1]).join(" · ");
 
 /* ---------------- OCR ---------------- */
 let worker = null, workerReady = null;
@@ -265,10 +393,11 @@ function getWorker() {
 }
 
 const work = document.createElement("canvas");
+const barc = document.createElement("canvas");
 function cropGuide(video) {
   // Map the on-screen guide box onto the video's own pixels (video uses object-fit: cover).
   const vw = video.videoWidth, vh = video.videoHeight;
-  const box = $("cam").getBoundingClientRect(), g = $("guide").getBoundingClientRect();
+  const box = $("cam").getBoundingClientRect(), g = $("labelzone").getBoundingClientRect();
   const scale = Math.max(box.width / vw, box.height / vh);
   const offX = (vw * scale - box.width) / 2, offY = (vh * scale - box.height) / 2;
   const sx = (g.left - box.left + offX) / scale, sy = (g.top - box.top + offY) / scale;
@@ -280,8 +409,17 @@ function drawForOcr(src, sx, sy, sw, sh) {
   work.width = W; work.height = H;
   const ctx = work.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(src, sx, sy, sw, sh, 0, 0, W, H);
-  // Grayscale + contrast stretch: slab labels are dark text on a light label.
   const img = ctx.getImageData(0, 0, W, H), d = img.data;
+  // Barcode copy from the red channel only: PSA's red label border turns near-white and stops
+  // confusing the barcode reader, while the black bars stay black.
+  const bw = Math.min(W, 900), bh = Math.round(H * bw / W);
+  barc.width = bw; barc.height = bh;
+  const bctx = barc.getContext("2d", { willReadFrequently: true });
+  bctx.drawImage(src, sx, sy, sw, sh, 0, 0, bw, bh);
+  const bi = bctx.getImageData(0, 0, bw, bh), bd = bi.data;
+  for (let i = 0; i < bd.length; i += 4) bd[i + 1] = bd[i + 2] = bd[i];
+  bctx.putImageData(bi, 0, 0);
+  // Grayscale + contrast stretch for text: slab labels are dark text on a light label.
   let lo = 255, hi = 0;
   for (let i = 0; i < d.length; i += 16) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; if (y < lo) lo = y; if (y > hi) hi = y; }
   const k = 255 / Math.max(40, hi - lo);
@@ -305,53 +443,114 @@ function getBarcode() {
   })();
   return zxReady;
 }
-function readBarcode(canvas) {
-  if (!zx) return "";
+const bwin = document.createElement("canvas");
+function decodeIn(canvas, x, y, w, h) {
   const { Z, r } = zx;
+  bwin.width = Math.round(w); bwin.height = Math.round(h);
+  bwin.getContext("2d").drawImage(canvas, x, y, w, h, 0, 0, bwin.width, bwin.height);
   try {
-    const bmp = new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)));
-    const txt = r.decode(bmp).getText();
+    const txt = r.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(bwin)))).getText();
     r.reset();
     const m = String(txt).match(/(\d{7,10})(?!.*\d{7,10})/); // a QR may hold a link ending in the cert
     return m ? m[1] : "";
   } catch (e) { try { r.reset(); } catch (_) {} return ""; }
+}
+// Line-by-line barcode scan. Each pixel row is turned into black/white with a local threshold, and any
+// dark stretch wider than a barcode bar could be (background, slab edge, red border) is blanked out,
+// so it can't throw the reader off. Then Code 128 / Code 39 decoding is tried on the row both ways.
+function readBarcodeRows(canvas) {
+  const { Z } = zx;
+  const W = canvas.width, H = canvas.height;
+  const d = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const readers = [new Z.Code128Reader(), new Z.Code39Reader()];
+  const lum = new Float32Array(W), pre = new Float64Array(W + 1);
+  const half = Math.max(8, Math.round(W / 40)), maxRun = Math.max(10, Math.round(W * 0.035));
+  const order = [];
+  for (let k = 0; k * 3 < H / 2; k++) { order.push(Math.round(H / 2) + k * 3); if (k) order.push(Math.round(H / 2) - k * 3); }
+  for (const y of order) {
+    if (y < 1 || y >= H - 1) continue;
+    for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; lum[x] = d[i]; pre[x + 1] = pre[x] + d[i]; }
+    const ba = new Z.BitArray(W);
+    let run = 0;
+    const black = new Uint8Array(W);
+    for (let x = 0; x < W; x++) {
+      const a = Math.max(0, x - half), b = Math.min(W, x + half + 1);
+      const mean = (pre[b] - pre[a]) / (b - a);
+      black[x] = (lum[x] < mean - 8 && lum[x] < 170) || lum[x] < 60 ? 1 : 0;
+    }
+    for (let x = 0; x <= W; x++) {
+      if (x < W && black[x]) { run++; continue; }
+      if (run && run <= maxRun) for (let k = x - run; k < x; k++) ba.set(k);
+      run = 0;
+    }
+    for (const r of readers) {
+      for (let pass = 0; pass < 2; pass++) {
+        try {
+          const t = r.decodeRow(y, ba, null).getText();
+          const m = String(t).match(/\d{7,10}/);
+          if (m) return m[0];
+        } catch (e) {}
+        ba.reverse();
+      }
+    }
+  }
+  return "";
+}
+function readBarcode(canvas) {
+  if (!zx) return "";
+  return readBarcodeRows(canvas) || decodeIn(canvas, 0, 0, canvas.width, canvas.height); // rows first; QR / 2D codes via the full reader
 }
 
 /* ---------------- deciding on a cert ----------------
    Each frame can vote for a cert three ways: the barcode (counts most), a digits-only text pass,
    and the normal text pass. A cert is accepted when the barcode has read it, or the text passes
    agree on it across frames and clearly outvote any other reading. */
-const fresh = () => ({ votes: {}, barcode: {}, best: null, grades: {}, names: {}, frames: 0, misses: 0 });
+const fresh = () => ({ votes: {}, barcode: {}, best: null, grades: {}, gradeReads: {}, names: {}, frames: 0, misses: 0 });
 let cand = fresh();
 let cooldownCert = "", cooldownUntil = 0;
+const wordsOf = d => d.words && d.words.length ? d.words : (d.blocks || []).flatMap(b => (b.paragraphs || []).flatMap(p => (p.lines || []).flatMap(l => l.words || [])));
 async function readFrame(canvas) {
   const w = await getWorker();
-  const bar = readBarcode(canvas);
-  const { data } = await w.recognize(canvas);
-  let digits = "";
-  const l0 = Label.readLabel(data.text || "", settings.defco);
+  const bar = readBarcode(barc.width ? barc : canvas);
+  const { data } = await w.recognize(canvas, {}, { text: true, blocks: true });
+  let digits = "", aboveGrade = "";
+  const l0 = Label.readLabel(data.text || "", settings.defco, wordsOf(data));
   if (l0.cert || bar) {
-    // second pass that can only see digits: fixes O/0, B/8, S/5 and friends
-    await w.setParameters({ tessedit_char_whitelist: "0123456789" });
-    try { digits = Label.certOf((await w.recognize(canvas)).data.text || ""); } finally { await w.setParameters({ tessedit_char_whitelist: "" }); }
+    // second pass that can only see digits: fixes O/0, B/8, S/5, and reads the grade number cleanly
+    await w.setParameters({ tessedit_char_whitelist: "0123456789." });
+    try {
+      const d = (await w.recognize(canvas, {}, { text: true, blocks: true })).data;
+      digits = Label.certOf(d.text || "");
+      const cert = bar || digits || l0.cert;
+      aboveGrade = Label.gradeFromBoxes(wordsOf(d), cert) || Label.gradeAboveCert(d.text || "", cert);
+    } finally { await w.setParameters({ tessedit_char_whitelist: "" }); }
   }
-  return handleText(data.text || "", { bar, digits });
+  return handleText(data.text || "", { bar, digits, aboveGrade, words: wordsOf(data) });
 }
 function vote(cert, n) { if (cert) cand.votes[cert] = (cand.votes[cert] || 0) + n; }
 const nameExtras = () => [...lists.pokemon, ...lists.disney, ...lists.onepiece];
 function handleText(text, extra = {}) {
-  const l = Label.readLabel(text, settings.defco);
+  const l = Label.readLabel(text, settings.defco, extra.words);
+  // the number right above the cert, read by the digits-only pass, is the grade
+  if (extra.aboveGrade) { if (l.grade !== extra.aboveGrade) l.gradeWord = ""; l.grade = extra.aboveGrade; l.gradeSure = true; }
   if (l.name) l.name = Label.fixName(l.name, nameExtras());
   const bar = extra.bar || "", digits = extra.digits || "";
   if (!l.cert && !bar && !digits) {
-    if (++cand.misses >= 3) { cand = fresh(); $("guide").classList.remove("hit"); }
+    if (++cand.misses >= 3) { cand = fresh(); $("frame").classList.remove("hit"); if (running) status(READY); }
     return null;
   }
   cand.misses = 0; cand.frames++;
   if (bar) { vote(bar, 5); cand.barcode[bar] = true; }
-  vote(digits, 2);
-  vote(l.cert, 1);
-  if (l.grade) cand.grades[l.grade] = (cand.grades[l.grade] || 0) + 1;
+  // PSA cert numbers are 8 or 9 digits; a text read of another length on a PSA label is a misread
+  const okLen = c => !c || (l.company || settings.defco) !== "PSA" || c.length === 8 || c.length === 9;
+  if (okLen(digits)) vote(digits, 2);
+  if (okLen(l.cert)) vote(l.cert, 1);
+  if (!Object.keys(cand.votes).length) return null;
+  // grade votes: a read where the word and number agree (GEM MT + 10) counts three times
+  if (l.grade) {
+    cand.grades[l.grade] = (cand.grades[l.grade] || 0) + (l.gradeSure ? 3 : 1);
+    if (!cand.gradeReads[l.grade] || (l.gradeSure && !cand.gradeReads[l.grade].gradeSure)) cand.gradeReads[l.grade] = l;
+  }
   if (l.name && l.name.length >= 3) cand.names[l.name] = (cand.names[l.name] || 0) + 1;
   const score = r => (r.gradeSure ? 100 : r.grade ? 50 : 0) + Math.min(r.desc.length, 49);
   if (!cand.best || score(l) > score(cand.best)) cand.best = l;
@@ -360,39 +559,49 @@ function handleText(text, extra = {}) {
   const [lead, leadVotes] = ranked[0];
   const runnerUp = ranked[1] ? ranked[1][1] : 0;
   if (lead === cooldownCert && Date.now() < cooldownUntil) return null;
-  $("guide").classList.add("hit");
+  $("frame").classList.add("hit");
 
   const certOk = cand.barcode[lead] || (leadVotes >= 6 && leadVotes >= runnerUp * 2);
   const b = cand.best;
-  const agreed = b.grade && (b.gradeSure || cand.grades[b.grade] >= 2);
-  status(`Reading cert ${lead}${cand.barcode[lead] ? " (barcode)" : ""} · ${b.grade ? "grade " + b.grade : "looking for the grade"}…`);
+  const gRank = Object.entries(cand.grades).sort((x, y) => y[1] - x[1]);
+  const topGrade = gRank[0] ? gRank[0][0] : "", topG = gRank[0] ? gRank[0][1] : 0, nextG = gRank[1] ? gRank[1][1] : 0;
+  const agreed = !!topGrade && topG >= 3 && topG >= nextG * 2;
+  status(`Reading… cert ${lead}${topGrade ? " · grade " + topGrade + (agreed ? "" : "?") : ""}`, false, true);
   if (!certOk && cand.frames < 10) return null;
-  if (!agreed && cand.frames < 6) return null;
+  if (!agreed && cand.frames < 10) return null;
 
   const certSure = !!(cand.barcode[lead] || (leadVotes >= 6 && leadVotes >= runnerUp * 2));
   // the name read most often across the frames wins
   const topName = Object.entries(cand.names).sort((x, y) => y[1] - x[1])[0];
-  const chosen = { ...b, cert: lead, name: topName ? topName[0] : b.name };
+  const gr = topGrade ? cand.gradeReads[topGrade] : null;
+  const chosen = { ...b, cert: lead, name: topName ? topName[0] : b.name,
+    grade: topGrade, gradeWord: gr ? gr.gradeWord : "", gradeSure: agreed };
   cand = fresh();
   cooldownCert = lead; cooldownUntil = Date.now() + 4000;
-  const s = addSlab({ ...chosen, certSure, source: "camera" });
+  const photo = capturePhoto();
+  const s = addSlab({ ...chosen, certSure, source: "camera" }, photo);
   if (s) {
-    beep(); flash();
-    if (!certSure) status(`Got ${s.name}, but double-check cert ${s.cert} — tap Fix cert if it's wrong.`, true);
-    else if (!s.grade.grade) status("Got " + s.name + " but couldn't read the grade — set it in the list below.", true);
-    else status(`Got it — ${s.name}, ${s.grade.company} ${s.grade.grade}. Next slab.`);
+    beep(); flash(); $("frame").classList.remove("hit");
+    if (!certSure) status("Check the cert number on this one", true);
+    else if (!s.grade.grade) status("Grade not read — tap the slab to set it", true);
+    else if (!s.grade.sure) status("Grade " + s.grade.grade + " needs a check", true);
+    else status("Got it — next slab");
+    setTimeout(() => { if (running && !cand.frames) status(READY); }, 2600);
   }
   return s;
 }
 
 /* ---------------- camera ---------------- */
 let stream = null, running = false, busy = false, wakeLock = null, track = null;
+const PAUSE_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>';
 async function startCamera() {
-  status("Starting camera…");
+  $("loadnote").textContent = "Starting camera…";
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false });
   } catch (e) {
-    status(e && e.name === "NotAllowedError" ? "Camera permission was denied. Allow camera access for this site in Settings, then try again." : "Couldn't open the camera: " + (e && e.message || e), true);
+    $("start").hidden = false;
+    $("loadnote").textContent = e && e.name === "NotAllowedError" ? "Camera access was blocked. Allow the camera for this site in Settings → Safari → Camera, then try again." : "Couldn't open the camera: " + (e && e.message || e);
     return;
   }
   const v = $("video"); v.srcObject = stream; await v.play().catch(() => {});
@@ -402,19 +611,19 @@ async function startCamera() {
     if (caps.torch) $("torch").hidden = false;
     if (caps.focusMode && caps.focusMode.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
   } catch (e) {}
-  $("start").hidden = true; $("guide").hidden = false; $("camtools").hidden = false;
+  $("start").hidden = true; $("frame").hidden = false; setSheet(false);
   try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) {}
-  status("Loading text reader…");
+  status("Loading text reader…", false, true);
   getBarcode().catch(() => {});
-  try { await getWorker(); } catch (e) { status("Couldn't load the text reader. Check your connection and reload.", true); return; }
-  running = true; $("pause").textContent = "Pause";
-  status("Scanning — hold a slab label in the box.");
+  try { await getWorker(); } catch (e) { status("Couldn't load the text reader — check your connection", true); return; }
+  running = true;
+  status(READY);
   loop();
 }
 async function loop() {
   if (!running) return;
   const v = $("video");
-  if (!busy && v.readyState >= 2 && v.videoWidth) {
+  if (!busy && v.readyState >= 2 && v.videoWidth && !document.querySelector(".modal.show")) {
     busy = true;
     try { await readFrame(cropGuide(v)); } catch (e) {}
     busy = false;
@@ -422,33 +631,40 @@ async function loop() {
   setTimeout(loop, 150);
 }
 $("go").addEventListener("click", () => {
-  // unlock audio on the tap (iOS)
   try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
   startCamera();
 });
+$("viewList").addEventListener("click", () => { $("start").hidden = true; setSheet(true); status("Tap play to start scanning"); });
+$("startSettings").addEventListener("click", () => { $("start").hidden = true; setSheet(false); status("Tap play to start scanning"); showModal("settings", true); });
 $("pause").addEventListener("click", () => {
-  running = !running; $("pause").textContent = running ? "Pause" : "Resume";
-  status(running ? "Scanning — hold a slab label in the box." : "Paused.");
+  if (!stream) { $("start").hidden = true; startCamera(); return; }
+  running = !running;
+  $("pause").innerHTML = running ? PAUSE_ICON : PLAY_ICON;
+  $("pause").setAttribute("aria-label", running ? "Pause scanning" : "Resume scanning");
+  status(running ? READY : "Paused — tap play to keep scanning");
   if (running) loop();
 });
 let torchOn = false;
-$("torch").addEventListener("click", () => { torchOn = !torchOn; track?.applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {}); });
+$("torch").addEventListener("click", () => { torchOn = !torchOn; $("torch").setAttribute("aria-pressed", torchOn); track?.applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {}); });
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "visible" && running) { try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) {} }
 });
 if (!navigator.mediaDevices?.getUserMedia) {
   $("go").disabled = true;
-  $("start").querySelector("p").textContent = "This browser can't open the camera here. Open the site in Safari or Chrome over https.";
+  $("loadnote").textContent = "This browser can't open the camera here. Open the site in Safari over https.";
 }
 
 // warm up the text reader in the background so the first scan is quick
-setTimeout(() => { getWorker().catch(() => {}); getBarcode().catch(() => {}); }, 1500);
+setTimeout(() => { getWorker().catch(() => {}); getBarcode().catch(() => {}); }, 1200);
 
 /* ---------------- boot ---------------- */
-render();
+function updStart() { $("viewList").textContent = slabs.length ? `View my list (${slabs.length})` : "View my list"; }
+slabs.forEach(reparse); save(); // re-check saved slabs against the current tier rules
+render(); updStart();
+photoDB.loadAll().then(render);
 checkPsa();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 
 // test hook (used for local testing with still images)
-window.__slab = { readFrame, drawForOcr, handleText, get slabs() { return slabs; } };
+window.__slab = { readFrame, drawForOcr, handleText, readBarcode, getBarcode, barc, openDetail, get slabs() { return slabs; } };
 })();

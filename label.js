@@ -25,34 +25,55 @@
   const SAME_LINE = new RegExp("(" + GRADE_WORDS + ")[ \\t]*[:\\-]?[ \\t]*(10|[1-9](?:\\.5)?)(?![\\d.])", "i");
   // PSA's scale: each grade word goes with one number, so the two can check each other.
   const PSA_SCALE = { "GEM MT": 10, "MINT": 9, "NM-MT": 8, "NM": 7, "EX-MT": 6, "EX": 5, "VG-EX": 4, "VG": 3, "GOOD": 2, "FR": 1.5, "PR": 1 };
+  // Long grade words are distinctive enough to trust anywhere on the label. Short ones (NM, EX, VG,
+  // GOOD, FR, PR) turn up in noise from the card art, so they only count right next to a grade number.
+  const STRONG = [["GEM MT", /GEM\s*-?\s*M(T|INT)/i], ["PRISTINE", /PRISTINE/i], ["BLACK LABEL", /BLACK\s*LABEL/i],
+    ["NM-MT", /NM\s*-\s*MT/i], ["EX-MT", /EX\s*-\s*MT/i], ["VG-EX", /VG\s*-\s*EX/i], ["MINT", /\bMINT\b/i]];
+  const NUM = /^(10|[1-9](?:\.5)?)$/;
+  const SHORT_SAME_LINE = /\b(NM|EX|VG|GOOD|FAIR|POOR|FR|PR)\s*\+?\s*(10|[1-9](?:\.5)?)\s*$/;
   function gradeOf(text, company) {
     const T = text.toUpperCase();
-    const w = WORDS.find(x => x[1].test(text));
-    let word = w ? w[0] : "";
-    if (!word && /\bFAIR\b|\bFR\b/.test(T)) word = "FR";
-    if (!word && /\bPOOR\b|\bPR\b/.test(T)) word = "PR";
-    const plus = word && new RegExp(w ? w[1].source + "\\s*\\+" : "$^", "i").test(text);
+    const lines = text.split(/\n/).map(l => l.trim());
+    const isPSA = (company || "PSA") === "PSA";
+    const result = (word, num, plus) => {
+      if (!num) {
+        if (isPSA && PSA_SCALE[word] != null) return { word: word + (plus ? "+" : ""), grade: String(PSA_SCALE[word] + (plus && PSA_SCALE[word] < 10 ? 0.5 : 0)), sure: false };
+        return { word, grade: "", sure: false };
+      }
+      // word and number agree -> sure. If they disagree, keep the number (it's printed big) but don't trust it yet.
+      const agree = !isPSA || PSA_SCALE[word] == null || Math.floor(Number(num)) === PSA_SCALE[word];
+      return { word: word + (plus ? "+" : ""), grade: num, sure: agree };
+    };
 
-    // the number: same line as the word, else a number that ends a line (PSA prints it under the word)
-    let num = "";
-    const m = text.match(SAME_LINE);
-    if (m && !/^ex$/.test(m[1].trim())) num = m[2];
-    if (!num) for (const l of text.split(/\n/)) {
-      const n = l.match(/(?:^|\s)(10|[1-9](?:\.5)?)\s*$/);
-      if (n && !/#\s?\d+\s*$/.test(l)) { num = n[1]; break; }
+    // 1) a strong word, with its number on the same line or the next line
+    for (let i = 0; i < lines.length; i++) {
+      const w = STRONG.find(x => x[1].test(lines[i]));
+      if (!w) continue;
+      const after = lines[i].split(w[1]).pop();
+      const plus = /^\s*-?\s*\+/.test(after) || /\+/.test(after.slice(0, 3));
+      const same = after.replace(/[+\s:\-]/g, " ").trim().split(/\s+/).find(t => NUM.test(t));
+      const next = (lines[i + 1] || "").split(/\s+/).filter(Boolean);
+      const below = next.length && next.length <= 3 ? next.find(t => NUM.test(t)) : "";
+      return result(w[0], same || below || "", plus);
     }
-
-    if (!num && /\bAUTH(ENTIC)?\b/.test(T)) return { word: "AUTHENTIC", grade: "A", sure: true };
-
-    if ((company || "PSA") === "PSA" && word && PSA_SCALE[word] != null) {
-      const expected = PSA_SCALE[word] + (plus && PSA_SCALE[word] < 10 ? 0.5 : 0);
-      if (!num) return { word: word + (plus ? "+" : ""), grade: String(expected), sure: false, from: "word" };
-      if (Math.floor(Number(num)) !== Math.floor(expected)) return { word, grade: String(expected), sure: false, from: "word (number misread as " + num + ")" };
-      return { word: word + (plus ? "+" : ""), grade: num, sure: true };
+    // 2) a short word only when a number sits right after it, at the end of a line
+    for (const l of lines) {
+      const m = l.toUpperCase().match(SHORT_SAME_LINE);
+      if (m) {
+        const word = { FAIR: "FR", POOR: "PR" }[m[1]] || m[1];
+        if (word === "EX" && /\bex\s*\d/.test(l)) continue; // "Charizard ex 10" is the card, not an EX grade
+        return { word, grade: m[2], sure: false }; // short words show up in noise: never trusted alone
+      }
     }
-    if (num) return { word, grade: num, sure: !!word };
-    return word ? { word, grade: "", sure: false } : null;
+    if (/\bAUTH(ENTIC)?\b/.test(T)) return { word: "AUTHENTIC", grade: "A", sure: true };
+    // 3) a lone grade number on its own short line
+    for (const l of lines) {
+      const toks = l.split(/\s+/).filter(Boolean);
+      if (toks.length <= 2 && toks.some(t => NUM.test(t)) && !/#/.test(l)) return { word: "", grade: toks.find(t => NUM.test(t)), sure: false };
+    }
+    return null;
   }
+
   const stripGrade = s => s.replace(new RegExp(SAME_LINE.source, "gi"), (m, w) => /^ex$/.test(w.trim()) ? m.replace(/\s*(10|[1-9](\.5)?)$/, "") : " ").replace(/\s(10|[1-9](?:\.5)?)\s*$/, "").replace(/\b(GEM\s*-?\s*M(T|INT)|PRISTINE|NM\s*-\s*MT|EX\s*-\s*MT|VG\s*-\s*EX|MINT)\b/gi, " ").replace(/\s+/g, " ").trim();
 
   // PSA-style lines: "2023 POKEMON SV OBSIDIAN FLAMES" / "#223 CHARIZARD ex" / "SPECIAL ILLUSTRATION RARE"
@@ -62,19 +83,72 @@
       const n = stripGrade(hashLine.replace(/^.*?#\s?[A-Z]{0,4}[\d\/]+\s*/i, ""));
       if (n.length >= 3) return n;
     }
+    // modern PSA labels: year + set on line 1, card name on line 2
+    const yi = lines.findIndex(l => /\b(199\d|20[0-3]\d)\b/.test(l) && /POK[EÉ]MON|DISNEY|LORCANA|ONE\s?PIECE|BANDAI/i.test(l));
+    if (yi >= 0 && lines[yi + 1]) {
+      const n = stripGrade(lines[yi + 1].replace(/#\s?[A-Z]{0,4}[\d\/]+/gi, ""));
+      if ((n.match(/[A-Za-z]/g) || []).length >= 3 && !/^(SUPER|SPECIAL|ILLUSTRATION|ART|HOLO|1ST)\b/i.test(n)) return n;
+    }
     const cand = lines.filter(l => /[a-z]{3}/i.test(l) && !/^\d{4}\b/.test(l) && !GRADE_RE.test(l));
     return stripGrade(cand.sort((a, b) => b.length - a.length)[0] || lines[0] || "");
   }
 
-  function readLabel(raw, fallbackCompany) {
+  /* ---------- the grade is the number printed directly above the cert number ---------- */
+  const gnum = t => {
+    const c = String(t || "").replace(/[Oo]/g, "0").replace(/[lI|!]/g, "1").replace(/[^\d.]/g, "");
+    return /^(10|[1-9](\.5)?)$/.test(c) ? c : "";
+  };
+  // Using word positions from the image: the closest grade-sized number above the cert, lined up with it.
+  function gradeFromBoxes(words, cert) {
+    if (!words || !cert) return "";
+    const cw = words.find(w => String(w.text).replace(/\D/g, "").includes(cert));
+    if (!cw) return "";
+    const b = cw.bbox, h = Math.max(4, b.y1 - b.y0);
+    let best = "", gap = Infinity;
+    for (const w of words) {
+      if (w === cw) continue;
+      const g = gnum(w.text); if (!g) continue;
+      const wb = w.bbox;
+      const above = wb.y1 <= b.y0 + h * 0.4 && b.y0 - wb.y1 < h * 5;
+      const lined = wb.x1 >= b.x0 - h * 2 && wb.x0 <= b.x1 + h * 2;
+      if (above && lined && b.y0 - wb.y1 < gap) { gap = b.y0 - wb.y1; best = g; }
+    }
+    return best;
+  }
+  // Using text order only: the last grade-sized number on the line(s) just above the cert line.
+  function gradeAboveCert(text, cert) {
+    if (!cert) return "";
+    const lines = String(text).split(/\n/).map(l => l.trim()).filter(Boolean);
+    const i = lines.findIndex(l => l.replace(/\D/g, "").includes(cert));
+    for (const k of [i - 1, i - 2]) {
+      if (k < 0) break;
+      const toks = lines[k].split(/\s+/).reverse();
+      for (const t of toks) { const g = gnum(t); if (g) return g; if (/[A-Za-z]{2}/.test(t)) break; }
+    }
+    return "";
+  }
+
+  function readLabel(raw, fallbackCompany, words) {
     const text = String(raw || "").replace(/[|_~`]/g, " ").replace(/[ \t]+/g, " ");
     const lines = text.split(/\n+/).map(s => s.trim()).filter(s => s.replace(/[^a-z0-9]/gi, "").length >= 2);
     const cert = certOf(text);
     const company = companyOf(text, fallbackCompany);
-    const g = gradeOf(text, company);
+    let g = gradeOf(text, company);
+    const boxed = gradeFromBoxes(words, cert);
+    const above = boxed || gradeAboveCert(text, cert);
+    if (above) {
+      const wordFits = g && g.word && PSA_SCALE[g.word.replace("+", "")] != null && Math.floor(PSA_SCALE[g.word.replace("+", "")]) === Math.floor(Number(above));
+      const ci = lines.findIndex(l => l.replace(/\D/g, "").includes(cert));
+      const cleanLine = ci > 0 && lines[ci - 1].split(/\s+/).length <= 2 && !/[A-Za-z]{2}/.test(lines[ci - 1]);
+      const trusted = !!boxed || wordFits || cleanLine;
+      // the number above the cert IS the grade; the word is only kept when it matches
+      const w = g && g.word && (company !== "PSA" || PSA_SCALE[g.word.replace("+", "")] == null || Math.floor(PSA_SCALE[g.word.replace("+", "")]) === Math.floor(Number(above))) ? g.word : "";
+      g = { word: w, grade: above, sure: trusted, from: "above cert" };
+    } else if (g) g = { ...g, sure: false }; // without the position check, don't fully trust it
     const desc = lines.filter(l => !(cert && l.replace(/\D/g, "") === cert)).join(" ").replace(cert, "").replace(/\s+/g, " ").trim();
     const year = (desc.match(/\b(199\d|20[0-3]\d)\b/) || [])[1] || "";
-    const setLine = lines.find(l => /\b(199\d|20[0-3]\d)\b/.test(l)) || "";
+    const yearLines = lines.filter(l => /\b(199\d|20[0-3]\d)\b/.test(l));
+    const setLine = yearLines.find(l => /POK[EÉ]MON|DISNEY|LORCANA|ONE\s?PIECE|BANDAI|WOTC/i.test(l)) || yearLines[0] || "";
     return {
       cert,
       company,
@@ -82,7 +156,7 @@
       gradeWord: g ? g.word : "",
       gradeSure: !!(g && g.sure),
       name: nameOf(lines.filter(l => !(cert && l.includes(cert)))),
-      set: stripGrade(setLine.replace(/\b(199\d|20[0-3]\d)\b/, "")),
+      set: stripGrade(setLine.replace(/\b(199\d|20[0-3]\d)\b/, "").replace(/#\s?[A-Z]{0,4}[\d\/]+/gi, "")),
       year,
       desc
     };
@@ -117,6 +191,7 @@
   }
   const OCR_FIX = { "0": "O", "1": "I", "5": "S", "8": "B", "6": "G", "|": "I", "$": "S" };
   function fixWord(w, words) {
+    if ((w.match(/[A-Za-z]/g) || []).length < 2 || (w.match(/\d/g) || []).length > (w.match(/[A-Za-z]/g) || []).length) return w;
     const core = w.toUpperCase().replace(/[01568|$]/g, c => OCR_FIX[c]).replace(/[^A-Z'.]/g, "");
     if (core.length < 4 || KEEP.has(core) || words.includes(core)) return w === core || /^[A-Z'.]+$/i.test(w) ? w : core;
     const max = core.length >= 7 ? 2 : 1;
@@ -132,5 +207,5 @@
     return String(name || "").split(/(\s+|-)/).map(t => /^\s+$|^-$/.test(t) || !t ? t : fixWord(t, DICT)).join("").trim();
   }
 
-  root.Label = { readLabel, certOf, gradeOf, fixName };
+  root.Label = { readLabel, certOf, gradeOf, fixName, gradeFromBoxes, gradeAboveCert };
 })(typeof window !== "undefined" ? window : globalThis);

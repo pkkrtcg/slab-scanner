@@ -22,11 +22,25 @@
     ["vmax_alt_or_trainer_gallery", "VMAX alt art / Trainer Gallery", /vmax.*alt|alt.*vmax|trainer\s?gallery|\btg\s?\d+/i],
     ["prime", "PRIME", /\bprime\b/i],
     ["triumphant", "Triumphant", /triumphant/i],
-    ["ir_ar", "Illustration Rare (IR) & Art Rare (AR)", /\b(ir|ar|chr|csr)\b|illustration\s?rare|\bart\s?rare|character\s?(super\s?)?rare/i],
+    ["ir_ar", "Illustration Rare (IR) or Japanese Art Rare (AR)", /\b(ir|ar|chr|csr)\b|\bill(?:ust(?:ration|r)?|us)?\.?\s?rare|\bart\s?rare|character\s?(super\s?)?rare/i],
     ["mid_era_full_art", "Mid-era full art (BW / XY / SM)", /full\s?art/i]
   ];
 
-  const NAMES = { t1: "Tier 1", t2: "Tier 2", misc: "Miscellaneous" };
+  // "misc" is kept as the internal key for Tier 4 so lists saved before Tier 3/4 existed still load.
+  const NAMES = { t1: "Tier 1", t2: "Tier 2", t3: "Tier 3", misc: "Tier 4" };
+  const TIERS = ["t1", "t2", "t3", "misc"];
+
+  // Tier 3 (AC List): checked after Tier 1 and 2. Vintage holo / non-holo are decided in classify().
+  const T3 = [
+    ["half_art_mega", "Half art Mega"],
+    ["v_full_art", "V or VSTAR full art"],
+    ["hyper_rare", "Hyper rare (gold)"],
+    ["secret_rare", "Secret rare (rainbow)"],
+    ["modern_full_art", "Modern full art (ultra rare)"],
+    ["half_art_ex", "Half art ex"],
+    ["low_grade_holo_vintage", "Low grade holo vintage"],
+    ["non_holo_vintage", "Non-holo vintage"]
+  ];
 
   const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const hasWord = (hay, name) => new RegExp("(^|[^a-z0-9])" + escRe(name.toLowerCase()) + "($|[^a-z0-9])").test(hay);
@@ -36,14 +50,64 @@
     const line = String(text || "");
     const t = line.toLowerCase();
     const f = {};
-    f.sir_sar = /\b(sir|sar)\b|special\s?(illustration|art)\s?rare|s\.?i\.?r\b/i.test(line);
+    f.sir_sar = /\b(sir|sar)\b|special\s?(ill(?:ust(?:ration|r)?|us)?\.?|art)\s?rare|\bs\.i\.r\b/i.test(line);
     for (const r of T2) if (r[2]) f[r[0]] = r[2].test(line);
+    // Rarity stars (Scarlet & Violet era on): 1 gold star = Illustration Rare, 2 = Special Illustration Rare, 3 = Hyper Rare.
+    // Older cards with a single star are Gold Stars (2004-2007), so the year decides what one star means.
+    const yStar = Number((line.match(/\b(199\d|20[0-3]\d)\b/) || [])[1] || 0);
+    const stars = Math.max(0, ...(line.match(/[★☆]+/g) || []).map(m => m.length));
+    if (stars && !/gold\s?star/i.test(line) && (!yStar || yStar >= 2023)) {
+      f.gold_star = false;
+      if (stars === 1) f.ir_ar = true;
+      else if (stars === 2) f.sir_sar = true;
+      else f.hyper_rare_star = true;
+    }
     if (f.sir_sar) f.ir_ar = false;
     if (f.full_art_mega) f.mid_era_full_art = false;
+
+    // ---- era-aware full arts: BW/XY/SM (2011-2019) stay Tier 2, SWSH/SV (2020+) are Tier 3 ----
+    const y = Number((line.match(/\b(199\d|20[0-3]\d)\b/) || [])[1] || 0);
+    const fullArt = /full\s?art/i.test(line);
+    const isV = /\b(v|vstar|v-star)\b/i.test(line) && !/\bvmax\b/i.test(line);
+    // "MEGA EVOLUTION", "MEGA BRAVE", "MEGA SYMPHONIA", "MEGA DREAM" are set names, not Mega cards
+    const mega = /\bmega\b(?!\s+(evolution|brave|symphonia|dream)\b)|\bm\s+[a-z]/i.test(line);
+    const exTok = /\bex\b/i.test(line);
+    if (f.mid_era_full_art) {
+      const midEra = y ? (y >= 2011 && y <= 2019) : (/\bgx\b/i.test(line) || /\bEX\b/.test(line));
+      if (!midEra || isV) f.mid_era_full_art = false;
+    }
+    // ---- Silver Border EX: a Pokémon-ex card from the EX era, 2003-2007 ----
+    // Set names like "EX DELTA SPECIES" also say EX, so drop that part before looking for the card's own "ex".
+    const noSetEx = line.replace(/\b(pokemon\s+(?:japanese\s+)?)ex\s+(?=[a-z])/ig, "$1").replace(/^\s*ex\s+(?=[a-z])/i, "");
+    const cardEx = /\bex\b/i.test(noSetEx);
+    const exEra = y ? (y >= 2003 && y <= 2007) : /\bpokemon\s+ex\s+[a-z]/i.test(line) && cardEx;
+    if (cardEx && exEra) f.silver_border_ex = true;
+    // Ultra Rare / SR cards are full arts too (that's how PSA labels modern full arts)
+    const urSr = /ultra\s?rare|super\s?rare|\bsr\b/i.test(line);
+    if (!mega) f.full_art_mega = false;
+    if (mega && urSr && !f.sir_sar) f.full_art_mega = true;
+    if (f.full_art_mega) f.mid_era_full_art = false;
+    f.v_full_art = fullArt && isV;
+    f.hyper_rare = !!f.hyper_rare_star || /hyper\s?rare|gold\s?rare|\bur\b/i.test(line) || (/\bgold\b/i.test(line) && !f.gold_star);
+    delete f.hyper_rare_star;
+    f.secret_rare = /\bsecret\b|rainbow|\bhr\b/i.test(line);
+    f.modern_full_art = !f.mid_era_full_art && !f.v_full_art && !f.full_art_mega &&
+      (/ultra\s?rare|super\s?rare|\bsr\b/i.test(line) || (fullArt && (!y || y >= 2020)));
+    f.half_art_mega = mega && exTok && !fullArt && !f.full_art_mega && !f.sir_sar && !f.ir_ar && !f.hyper_rare && !f.secret_rare;
+    const special = f.sir_sar || f.ir_ar || f.alternate_art || f.vmax_alt_or_trainer_gallery || f.tag_team || fullArt ||
+      f.hyper_rare || f.secret_rare || f.modern_full_art || f.gold_star;
+    f.half_art_ex = cardEx && !mega && !special;
     f.first_edition = /1st\s?ed|first\s?ed/i.test(line);
-    f.holo = /holo/i.test(line) && !/rev(erse|\.)?\s?holo/i.test(line);
+    f.holo = /(\b|_)holo(foil)?\b/i.test(line) && !/rev(erse|\.)?\s?holo/i.test(line);
     const yr = (line.match(/\b(199\d|20[0-3]\d)\b/) || [])[1];
     f.vintage = (yr && +yr <= 2003) || /base set|jungle|fossil|team rocket|gym (heroes|challenge)|\bneo\b|wotc|vintage|legendary collection/i.test(line);
+    // EX era (2003-2007) holos count as vintage holos too; EX era non-holos don't
+    f.ex_era = (yr && +yr >= 2003 && +yr <= 2007) || /\bpokemon\s+(japanese\s+)?ex\s+[a-z]/i.test(line);
+    const vintageHolo = f.vintage || f.ex_era;
+    f.vintage_holo = vintageHolo && f.holo;
+    // EX era holos are hard to judge, so they always get a warning
+    if (/skyridge|aquapolis|expedition|e-?reader/i.test(line)) f.ex_era = false;
+    f.caution = !!(f.ex_era && f.holo);
 
     let fr = "unknown";
     if (/lorcana|disney/.test(t)) fr = "disney";
@@ -71,17 +135,26 @@
       if (f.e_reader) return { tier: "t2", why: "e-Reader card" };
       if (f.legendary_collection_reverse_holo) return { tier: "t2", why: "Legendary Collection reverse holo" };
       if (f.first_edition && f.holo && psa6) return { tier: "t2", why: `1st Edition holo, PSA ${g.grade}` };
-      if (f.vintage && f.holo && psa6) return { tier: "t2", why: `Vintage holo, PSA ${g.grade}` };
+      if (f.vintage_holo && psa6) return { tier: "t2", why: `Vintage holo, PSA ${g.grade}` };
       for (const r of T2) if (r[2] !== null && f[r[0]]) return { tier: "t2", why: r[1] };
     }
-    let extra = "";
-    if ((f.first_edition || f.vintage) && f.holo) {
-      extra = !g.grade ? " (vintage holo, no grade read)"
-        : !/psa/i.test(g.company || "") ? ` (vintage holo, but Tier 2 needs PSA 6+; this is ${g.company || "?"} ${g.grade})`
-        : ` (vintage holo, but PSA ${g.grade} is under 6)`;
+    if (fr === "pokemon" || fr === "unknown") {
+      for (const [k, label] of T3) {
+        if (k === "low_grade_holo_vintage" || k === "non_holo_vintage") continue;
+        if (f[k]) return { tier: "t3", why: label };
+      }
+      if ((f.first_edition || f.vintage_holo) && f.holo) {
+        const why = !g.grade ? "Low grade holo vintage (no grade read; Tier 2 if PSA 6+)"
+          : !/psa/i.test(g.company || "") ? `Low grade holo vintage (Tier 2 needs PSA 6+; this is ${g.company || "?"} ${g.grade})`
+          : `Low grade holo vintage (PSA ${g.grade} is under 6)`;
+        return { tier: "t3", why };
+      }
+      if (f.vintage && !f.holo) return { tier: "t3", why: "Non-holo vintage" };
     }
-    return { tier: "misc", why: "Not on either list" + extra };
+    return { tier: "misc", why: "Everything else" };
   }
 
-  root.Rules = { DEFAULT_LISTS, T2, NAMES, parseText, classify, hasWord };
+  const CAUTION = "Proceed with caution";
+  const caution = c => !!(c && c.flags && c.flags.caution);
+  root.Rules = { DEFAULT_LISTS, T2, T3, NAMES, TIERS, CAUTION, caution, parseText, classify, hasWord };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Slab Scanner</title>
-<meta name="description" content="Point your phone at graded slabs and sort them into Tier 1, Tier 2 or Miscellaneous automatically.">
-<meta name="theme-color" content="#d7263d">
+<meta name="description" content="Point your phone at graded slabs and sort them into Tiers 1 to 4 automatically.">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,138 +13,245 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800;900&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:#fff;--ink:#17181c;--mute:#5d6170;--line:#e3e5ea;--card:#f6f7f9;--red:#d7263d;--gold:#f2b705;--goldbg:#fff6d6;--blue:#3d6df2;--bluebg:#e6edff;--grey:#8a8f9c;--greybg:#eef0f3}
-@media(prefers-color-scheme:dark){:root{--bg:#101114;--ink:#eef0f4;--mute:#a3a8b6;--line:#2a2d35;--card:#181a20;--goldbg:#2c2508;--bluebg:#121c38;--greybg:#1d1f25}}
-*{box-sizing:border-box;min-width:0}
+:root{
+  --sheet:#ffffff;--ink:#121318;--mute:#6b6f7b;--line:#e8e9ee;--soft:#f3f4f7;
+  --red:#e0313f;--green:#12a150;--gold:#f4b400;--goldInk:#3a2a00;--blue:#3366ff;--grey:#8b909c;
+  --ok:#2fd27a;--warn:#ff5a4e;
+  --peek:252px;
+  font-synthesis:none;
+}
+@media(prefers-color-scheme:dark){:root{--sheet:#17181d;--ink:#f1f2f5;--mute:#9da2ae;--line:#2a2c34;--soft:#22242b}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
-h1,h2,h3{margin:0;line-height:1.1;font-weight:800}
-header{background:var(--red);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:5}
-header h1{font-size:22px}
-header .pill{font-size:12px;font-weight:600;background:rgba(255,255,255,.18);border-radius:99px;padding:4px 10px;white-space:nowrap}
-main{max-width:900px;margin:0 auto;padding:0 0 calc(env(safe-area-inset-bottom) + 24px)}
-.cam{position:relative;background:#000;aspect-ratio:3/4;max-height:62vh;width:100%;overflow:hidden}
-.cam video{width:100%;height:100%;object-fit:cover;display:block}
-.guide{position:absolute;left:5%;right:5%;top:12%;height:30%;border:3px solid rgba(255,255,255,.9);border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);transition:border-color .2s}
-.guide.hit{border-color:#3ddc84}
-.guide span{position:absolute;left:0;right:0;bottom:-30px;text-align:center;color:#fff;font-size:14px;font-weight:600;text-shadow:0 1px 3px #000}
-.camtools{position:absolute;right:10px;bottom:10px;display:flex;gap:8px}
-.camtools button{background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.35)}
-.start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;text-align:center;padding:24px;background:#141518}
-.start p{margin:0;max-width:32ch;color:#c9ccd4;font-size:15px}
-.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
-.flash.on{opacity:.55;transition:none}
-button,select,input[type=text]{font:600 16px inherit;font-family:inherit;min-height:44px;border-radius:10px;border:2px solid transparent;padding:0 16px}
-button{background:var(--ink);color:var(--bg);cursor:pointer}
-button.big{background:var(--red);color:#fff;font-size:18px;min-height:54px;padding:0 28px}
-button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-input[type=text]{width:100%;background:var(--card);color:var(--ink);border-color:var(--line);font-weight:400}
-#status{padding:10px 16px;font-size:15px;color:var(--mute);min-height:44px;border-bottom:1px solid var(--line)}
-#status.err{color:var(--red)}
-#last{margin:12px 16px 0;border-radius:12px;padding:12px 14px}
-#last b{display:block;font-size:20px;font-weight:800}
-#last .g{font-size:14px;color:var(--mute)}
-#last .gbig{font-size:30px;font-weight:800;line-height:1.15;margin-top:4px}
-.item .top{display:flex;gap:10px;align-items:center}
-.gb{flex:none;font-weight:800;font-size:15px;background:var(--ink);color:var(--bg);border-radius:8px;padding:4px 9px;white-space:nowrap}
-.mini{min-height:32px;font-size:13px;padding:0 10px;margin-left:6px;background:transparent;color:var(--ink);border:1px solid var(--line)}
-.gb.none{background:var(--red);color:#fff}
-.t1{background:var(--goldbg);border-left:8px solid var(--gold)}
-.t2{background:var(--bluebg);border-left:8px solid var(--blue)}
-.misc{background:var(--greybg);border-left:8px solid var(--grey)}
-.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:14px 16px 6px;position:sticky;top:calc(env(safe-area-inset-top) + 48px);background:var(--bg);z-index:4}
-.tabs button{background:var(--card);color:var(--ink);border-color:var(--line);font-size:14px;padding:0 6px;display:flex;flex-direction:column;justify-content:center;line-height:1.15;min-height:54px}
-.tabs button b{font-size:20px}
-.tabs button[aria-pressed=true].tt1{background:var(--gold);color:#17181c;border-color:var(--gold)}
-.tabs button[aria-pressed=true].tt2{background:var(--blue);color:#fff;border-color:var(--blue)}
-.tabs button[aria-pressed=true].tmisc{background:var(--grey);color:#fff;border-color:var(--grey)}
-#list{padding:6px 16px}
-.item{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
-.item .nm{font-weight:700;line-height:1.3}
-.item .meta{font-size:13px;color:var(--mute)}
-.item .why{font-size:14px}
-.item .acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px}
-.item select,.item button{min-height:36px;font-size:13px;padding:0 10px;border-color:var(--line);background:var(--card);color:var(--ink)}
-.item a{font-size:13px;font-weight:600;color:var(--blue);min-height:36px;display:inline-flex;align-items:center}
-.empty{color:var(--mute);font-size:14px;padding:16px 0}
-section.box{padding:14px 16px;border-top:1px solid var(--line)}
-section.box h2{font-size:18px;margin-bottom:8px}
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.row > input{flex:1 1 200px}
-details summary{font-weight:800;font-size:18px;min-height:44px;display:flex;align-items:center;cursor:pointer}
-.lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:8px}
-.lists label,.set label{font-size:14px;font-weight:600;display:block;margin-bottom:4px}
-textarea{width:100%;min-height:160px;font:15px/1.4 inherit;font-family:inherit;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
-.set{display:grid;gap:12px;margin-top:8px}
-.set select{background:var(--card);color:var(--ink);border-color:var(--line)}
-.chk{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px}
-.chk input{width:22px;height:22px}
-.note{font-size:13px;color:var(--mute)}
-@media(prefers-reduced-motion:reduce){.flash,.guide{transition:none}}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.num{font-family:Archivo,-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+
+/* ---------- camera ---------- */
+#cam{position:fixed;inset:0;background:#000;overflow:hidden}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.topbar{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 14px 14px;display:flex;align-items:center;gap:10px;background:linear-gradient(#000a,#0000);z-index:3}
+.brand{color:#fff;font:800 17px/1 Archivo,system-ui,sans-serif;letter-spacing:.2px;display:flex;align-items:center;gap:8px;margin-right:auto}
+.brand i{width:10px;height:10px;border-radius:3px;background:var(--red);display:inline-block}
+.ibtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#0008;color:#fff;border:1px solid #ffffff2a;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.ibtn svg{width:22px;height:22px}
+.ibtn[aria-pressed=true]{background:#fff;color:#000}
+
+/* the slab frame: corner brackets, label zone at the top */
+#frame{position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 72px);width:min(74vw,330px);aspect-ratio:.62;max-height:calc(100% - var(--peek) - env(safe-area-inset-top) - 110px);z-index:2;pointer-events:none}
+@supports not (aspect-ratio:1){#frame{height:120vw}}
+#frame .c{position:absolute;width:34px;height:34px;border:4px solid #fff;transition:border-color .2s}
+#frame .tl{left:0;top:0;border-right:0;border-bottom:0;border-top-left-radius:14px}
+#frame .tr{right:0;top:0;border-left:0;border-bottom:0;border-top-right-radius:14px}
+#frame .bl{left:0;bottom:0;border-right:0;border-top:0;border-bottom-left-radius:14px}
+#frame .br{right:0;bottom:0;border-left:0;border-top:0;border-bottom-right-radius:14px}
+#frame.hit .c{border-color:var(--ok)}
+#labelzone{position:absolute;left:6%;right:6%;top:4%;height:30%;border:2px dashed #ffffff8c;border-radius:10px;transition:border-color .2s}
+#frame.hit #labelzone{border-color:var(--ok);border-style:solid}
+#labelzone span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:13px;font-weight:600;white-space:nowrap;text-shadow:0 1px 4px #000;opacity:.9}
+#frame.hit #labelzone span{opacity:0}
+#hint{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--peek) + 18px);z-index:2;background:#000b;color:#fff;border-radius:99px;padding:9px 16px;font-size:14px;font-weight:600;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:flex;align-items:center;gap:8px}
+#hint.err{background:var(--warn)}
+#hint .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.25}}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .4s;z-index:4}
+#flash.on{opacity:.6;transition:none}
+
+/* start screen */
+#start{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;justify-content:flex-end;padding:24px 22px calc(env(safe-area-inset-bottom) + 28px);background:radial-gradient(120% 70% at 50% 20%,#2b0c10 0%,#0b0b0d 60%);color:#fff}
+#start .art{flex:1;display:grid;place-items:center}
+#start h1{font:900 38px/1 Archivo,system-ui,sans-serif;margin:0 0 10px}
+#start p{margin:0 0 22px;color:#c9cbd2;font-size:16px;max-width:34ch}
+.cta{width:100%;min-height:56px;border-radius:16px;background:var(--red);color:#fff;font:800 18px Archivo,system-ui,sans-serif;letter-spacing:.2px}
+.ghost{width:100%;min-height:48px;margin-top:10px;border-radius:14px;color:#fff;font-weight:700;border:1px solid #ffffff33}
+#loadnote{color:#9a9da6;font-size:13px;margin-top:12px;min-height:18px;text-align:center}
+
+/* result toast */
+#toast{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 66px);z-index:6;background:var(--sheet);border-radius:18px;padding:12px;display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;align-items:center;box-shadow:0 12px 40px #0007;transform:translateY(calc(-100% - 140px));visibility:hidden;transition:transform .35s cubic-bezier(.2,.9,.3,1.2),visibility 0s .35s}
+#toast:not(.show){pointer-events:none}
+#toast.show{transform:none;visibility:visible;transition:transform .35s cubic-bezier(.2,.9,.3,1.2)}
+#toast img,#toast .ph{width:64px;height:88px;border-radius:8px;object-fit:cover;background:var(--soft)}
+#toast b{display:block;font-size:16px;line-height:1.2}
+#toast small{color:var(--mute);font-size:13px}
+
+/* ---------- bottom sheet ---------- */
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:7;background:var(--sheet);border-radius:22px 22px 0 0;box-shadow:0 -8px 30px #0005;height:calc(100% - env(safe-area-inset-top) - 64px);transform:translateY(calc(100% - var(--peek)));transition:transform .32s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
+#sheet.open{transform:none}
+.grab{padding:10px 0 4px;display:grid;place-items:center;touch-action:none}
+.grab i{width:42px;height:5px;border-radius:9px;background:var(--line)}
+.sh-head{display:flex;align-items:center;gap:10px;padding:2px 16px 10px}
+.sh-head h2{margin:0;font:800 20px Archivo,system-ui,sans-serif;margin-right:auto}
+.sh-head .count{font:800 15px Archivo,system-ui,sans-serif;color:var(--mute)}
+.tbtn{min-height:40px;padding:0 12px;border-radius:12px;background:var(--soft);font-weight:700;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+.tbtn svg{width:18px;height:18px}
+.seg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;padding:0 12px 10px}
+.seg button{min-height:44px;border-radius:12px;background:var(--soft);font-size:13px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+.seg button b{font:800 17px Archivo,system-ui,sans-serif}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--sheet)}
+.seg button[data-t=t1][aria-pressed=true]{background:var(--gold);color:var(--goldInk)}
+.seg button[data-t=t2][aria-pressed=true]{background:var(--blue);color:#fff}
+.seg button[data-t=t3][aria-pressed=true]{background:var(--green);color:#fff}
+.seg button[data-t=misc][aria-pressed=true]{background:var(--grey);color:#fff}
+#list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 12px calc(env(safe-area-inset-bottom) + 20px);border-top:1px solid var(--line)}
+.row{width:100%;text-align:left;display:grid;grid-template-columns:58px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line)}
+.row img,.row .ph{width:58px;height:80px;border-radius:8px;object-fit:cover;background:var(--soft)}
+.ph{display:grid;place-items:center;color:var(--mute)}
+.ph svg{width:22px;height:22px}
+.row .nm{font-weight:800;font-size:16px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .sub{color:var(--mute);font-size:13px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .sub2{color:var(--mute);font-size:12px;margin-top:2px}
+.row .side{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.grade{font:800 15px Archivo,system-ui,sans-serif;border:2px solid var(--ink);border-radius:8px;padding:3px 8px;white-space:nowrap}
+.grade.warn{border-color:var(--warn);color:var(--warn)}
+.tier{font-size:12px;font-weight:800;border-radius:7px;padding:3px 8px;white-space:nowrap}
+.tier.t1{background:var(--gold);color:var(--goldInk)}
+.tier.t2{background:var(--blue);color:#fff}
+.tier.t3{background:var(--green);color:#fff}
+.tier.misc{background:var(--soft);color:var(--mute)}
+.flag{color:var(--warn);font-weight:700}
+.caution{display:inline-block;margin-left:4px;padding:2px 8px;border-radius:999px;background:#fff1d6;color:#8a4b00;font-weight:800;font-size:12px;white-space:nowrap}
+.why.cwarn{background:#fff1d6;color:#5c3300}
+.empty{color:var(--mute);text-align:center;padding:28px 10px;font-size:15px}
+
+/* ---------- modals (detail, settings) ---------- */
+.modal{position:fixed;inset:0;z-index:20;background:#0009;display:flex;align-items:flex-end;opacity:0;pointer-events:none;transition:opacity .2s}
+.modal.show{opacity:1;pointer-events:auto}
+.panel{width:100%;max-height:92%;overflow-y:auto;background:var(--sheet);border-radius:22px 22px 0 0;padding:8px 18px calc(env(safe-area-inset-bottom) + 22px);transform:translateY(30px);transition:transform .25s}
+.modal.show .panel{transform:none}
+.panel h3{font:800 22px Archivo,system-ui,sans-serif;margin:6px 0 14px}
+.close{float:right;margin-top:4px}
+.photo{width:100%;max-height:46vh;object-fit:contain;border-radius:14px;background:#000;display:block;margin-bottom:14px}
+.fields{display:grid;gap:12px}
+.field label{display:block;font-size:13px;font-weight:700;color:var(--mute);margin-bottom:5px}
+.field input,.field select,.field textarea{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--soft);padding:0 12px;font-size:16px}
+.field textarea{min-height:140px;padding:10px 12px;line-height:1.4}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.why{background:var(--soft);border-radius:12px;padding:12px;font-size:14px}
+.why b{display:block;font-size:12px;color:var(--mute);margin-bottom:2px}
+.acts{display:grid;gap:10px;margin-top:16px}
+.btn{min-height:50px;border-radius:14px;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none}
+.btn.primary{background:var(--ink);color:var(--sheet)}
+.btn.soft{background:var(--soft);color:var(--ink)}
+.btn.danger{background:transparent;color:var(--warn);border:1px solid var(--line)}
+.sec{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.sec h4{margin:0 0 10px;font-size:15px}
+.switch{display:flex;align-items:center;justify-content:space-between;min-height:48px;font-weight:600}
+.switch input{width:24px;height:24px}
+.small{font-size:13px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
-<header><h1>Slab Scanner</h1><span class="pill" id="psaPill">PSA lookup: checking…</span></header>
-<main>
-  <div class="cam" id="cam">
-    <video id="video" playsinline muted autoplay></video>
-    <div class="guide" id="guide" hidden><span>Fit the slab label in the box</span></div>
-    <div class="flash" id="flash"></div>
-    <div class="camtools" id="camtools" hidden>
-      <button id="torch" hidden>Light</button>
-      <button id="pause">Pause</button>
-    </div>
-    <div class="start" id="start">
-      <h2>Point, hold, done</h2>
-      <p>Hold each slab so its label fills the box. It scans by itself and beeps when it's got one.</p>
-      <button class="big" id="go">Start scanning</button>
-      <p class="note" id="loadnote"></p>
-    </div>
+<div id="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <div class="topbar">
+    <div class="brand"><i></i>Slab Scanner</div>
+    <button class="ibtn" id="torch" aria-label="Flashlight" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2h10l-2 6v12a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2V8L7 2z"/><path d="M12 12v3"/></svg></button>
+    <button class="ibtn" id="pause" aria-label="Pause scanning" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+    <button class="ibtn" id="gear" aria-label="Settings and tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
-  <div id="status" role="status">Tap Start scanning to turn on the camera.</div>
-  <div id="last" hidden></div>
+  <div id="frame" hidden>
+    <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
+    <div id="labelzone"><span>Label here</span></div>
+  </div>
+  <div id="hint" role="status" hidden>Line up the slab in the frame</div>
+  <div id="flash"></div>
+  <div id="toast" aria-live="polite"></div>
 
-  <div class="tabs" role="group" aria-label="Show tier">
-    <button class="tt1" data-t="t1" aria-pressed="true"><b id="n1">0</b>Tier 1</button>
-    <button class="tt2" data-t="t2" aria-pressed="false"><b id="n2">0</b>Tier 2</button>
-    <button class="tmisc" data-t="misc" aria-pressed="false"><b id="n3">0</b>Misc</button>
+</div>
+
+  <div id="start">
+  <div class="art">
+    <svg width="150" height="210" viewBox="0 0 150 210" aria-hidden="true">
+      <rect x="8" y="8" width="134" height="194" rx="14" fill="#ffffff12" stroke="#ffffff55" stroke-width="2"/>
+      <rect x="20" y="20" width="110" height="44" rx="6" fill="#fff"/><rect x="20" y="20" width="110" height="5" fill="#e0313f"/>
+      <rect x="28" y="32" width="54" height="5" rx="2" fill="#222"/><rect x="28" y="42" width="40" height="5" rx="2" fill="#222"/><rect x="28" y="52" width="30" height="5" rx="2" fill="#222"/>
+      <rect x="98" y="32" width="22" height="5" rx="2" fill="#222"/><text x="109" y="56" font-family="Archivo,Arial" font-weight="900" font-size="12" text-anchor="middle" fill="#222">10</text>
+      <rect x="24" y="74" width="102" height="118" rx="6" fill="#e0313f" opacity=".35"/>
+      <path d="M2 30V12a10 10 0 0 1 10-10h18M120 2h18a10 10 0 0 1 10 10v18M148 180v18a10 10 0 0 1-10 10h-18M30 208H12A10 10 0 0 1 2 198v-18" stroke="#2fd27a" stroke-width="4" fill="none" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <h1>Scan your slabs</h1>
+  <p>Hold each slab in the frame with its label at the top. It reads the cert and grade, snaps a photo and sorts it into Tier 1, 2, 3 or 4.</p>
+  <button class="cta" id="go">Start scanning</button>
+  <button class="ghost" id="viewList">View my list</button>
+  <button class="ghost" id="startSettings">Settings &amp; PSA token</button>
+  <div id="loadnote"></div>
+</div>
+
+<section id="sheet" aria-label="Scanned slabs">
+  <div class="grab" id="grab" role="button" tabindex="0" aria-label="Show or hide list"><i></i></div>
+  <div class="sh-head">
+    <h2>Scanned</h2>
+    <span class="count num" id="count">0 slabs</span>
+    <button class="tbtn" id="expand" aria-label="Expand list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 15l6-6 6 6"/></svg></button>
+  </div>
+  <div class="seg" role="group" aria-label="Filter by tier">
+    <button data-t="all" aria-pressed="true"><b id="nAll">0</b>All</button>
+    <button data-t="t1" aria-pressed="false"><b id="n1">0</b>Tier 1</button>
+    <button data-t="t2" aria-pressed="false"><b id="n2">0</b>Tier 2</button>
+    <button data-t="t3" aria-pressed="false"><b id="n3">0</b>Tier 3</button>
+    <button data-t="misc" aria-pressed="false"><b id="n4">0</b>Tier 4</button>
   </div>
   <div id="list"></div>
+</section>
 
-  <section class="box">
-    <h2>Add by hand</h2>
-    <div class="row"><input type="text" id="manual" placeholder="Cert number or label text, e.g. 1999 Base Set Blastoise Holo PSA 8" aria-label="Cert number or label text"><button id="add">Add</button></div>
-  </section>
+<!-- slab details -->
+<div class="modal" id="detail" aria-hidden="true">
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+    <div class="grab"><i></i></div>
+    <button class="tbtn close" data-close>Done</button>
+    <h3 id="dTitle">Slab</h3>
+    <div id="dBody"></div>
+  </div>
+</div>
 
-  <section class="box">
-    <div class="row"><button class="ghost" id="csv">Export CSV</button><button class="ghost" id="copy">Copy list</button><button class="ghost" id="clear">Clear all</button></div>
-  </section>
+<!-- settings & tools -->
+<div class="modal" id="settings" aria-hidden="true">
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sTitle">
+    <div class="grab"><i></i></div>
+    <button class="tbtn close" data-close>Done</button>
+    <h3 id="sTitle">Settings &amp; tools</h3>
 
-  <section class="box">
-    <details>
-      <summary>Settings &amp; tier lists</summary>
-      <div class="set">
-        <div><label for="defco">Grader when the label doesn't say</label>
-          <select id="defco"><option>PSA</option><option>CGC</option><option>BGS</option><option>SGC</option><option>TAG</option></select></div>
-        <label class="chk"><input type="checkbox" id="sound" checked> Beep when a slab is scanned</label>
-        <label class="chk"><input type="checkbox" id="usepsa" checked> Look up PSA certs for official details</label>
+    <div class="field"><label for="manual">Add a slab by hand</label>
+      <div class="two"><input id="manual" placeholder="A PSA cert number, or e.g. 1999 Base Set Blastoise Holo PSA 8"><button class="btn primary" id="add">Add</button></div></div>
+
+    <div class="sec"><h4>Your list</h4>
+      <div class="two"><button class="btn soft" id="csv">Export CSV</button><button class="btn soft" id="copy">Copy list</button></div>
+      <div class="acts"><button class="btn danger" id="clear">Clear all slabs</button></div>
+    </div>
+
+    <div class="sec"><h4>Scanning</h4>
+      <div class="field"><label for="defco">Grader when the label doesn't say</label>
+        <select id="defco"><option>PSA</option><option>CGC</option><option>BGS</option><option>SGC</option><option>TAG</option></select></div>
+      <label class="switch">Beep on scan <input type="checkbox" id="sound" checked></label>
+      <label class="switch">Look up PSA certs <input type="checkbox" id="usepsa" checked></label>
+      <div class="field"><label for="psatoken">PSA API token</label>
+        <input id="psatoken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your token from psacard.com"></div>
+      <p class="small" id="psaPill">PSA lookup: checking…</p>
+    </div>
+
+    <div class="sec"><h4>Tier 1 characters</h4>
+      <p class="small">One per line. Any card of these characters is Tier 1. Saved on this phone.</p>
+      <div class="fields">
+        <div class="field"><label for="lp">Pokémon</label><textarea id="lp"></textarea></div>
+        <div class="field"><label for="ld">Disney</label><textarea id="ld"></textarea></div>
+        <div class="field"><label for="lo">One Piece</label><textarea id="lo"></textarea></div>
       </div>
-      <p class="note">Tier 1 characters — one per line. Saved on this phone and re-sorts every slab.</p>
-      <div class="lists">
-        <div><label for="lp">Pokémon</label><textarea id="lp"></textarea></div>
-        <div><label for="ld">Disney</label><textarea id="ld"></textarea></div>
-        <div><label for="lo">One Piece</label><textarea id="lo"></textarea></div>
-      </div>
-      <div class="row" style="margin-top:8px"><button class="ghost" id="restore">Restore original lists</button></div>
-      <h3 style="margin-top:16px;font-size:16px">Tier 1 · AC Goat List</h3>
-      <p class="note">Any Pokémon SIR / SAR, or any card of a listed character.</p>
-      <h3 style="margin-top:10px;font-size:16px">Tier 2 · AC Baby Goat List (Pokémon)</h3>
-      <p class="note" id="t2rules"></p>
-    </details>
-  </section>
-</main>
+      <div class="acts"><button class="btn soft" id="restore">Restore original lists</button></div>
+    </div>
+
+    <div class="sec"><h4>How tiers work</h4>
+      <p class="small"><b>Tier 1:</b> any Pokémon SIR / SAR, or any card of a listed character.<br><b>Tier 2 (Pokémon):</b> <span id="t2rules"></span>.<br><b>Tier 3 (Pokémon):</b> <span id="t3rules"></span>.<br><b>Tier 4:</b> everything else. Each slab gets the highest tier it fits.</p>
+    </div>
+  </div>
+</div>
+
 <script src="rules.js"></script>
 <script src="names.js"></script>
 <script src="label.js"></script>
