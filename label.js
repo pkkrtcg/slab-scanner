@@ -15,7 +15,6 @@
     if (/\bCGC\b/i.test(text)) return "CGC";
     if (/BECKETT|\bBGS\b|\bBVG\b/i.test(text)) return "BGS";
     if (/\bSGC\b/i.test(text)) return "SGC";
-    if (/\bTAG\b/.test(text)) return "TAG";
     return fallback || "";
   }
 
@@ -79,7 +78,24 @@
   // PSA-style lines: "2023 POKEMON SV OBSIDIAN FLAMES" / "#223 CHARIZARD ex" / "SPECIAL ILLUSTRATION RARE"
   // the edge of the slab often reads as junk like "11]" or "{18" in front of the first word
   const dejunk = s => String(s || "").replace(/^(?:[^A-Za-z\s]+\s+)+/, "").trim();
+  // a line that is the rarity (SPECIAL ILLUSTRATION RARE, ULTRA RARE ...) is never the card name
+  const isRarityLine = l => /^\W*(SPECIAL|SHINY|SSR|ILLUS\w*|ULTRA|DOUBLE|HYPER|SECRET|SUPER\s+RARE|ART\s+RARE|RARE|HOLO|REV(ERSE)?\.?\s+HOLO|1ST\s+ED\w*|SHADOWLESS|PROMO)\b/i.test(dejunk(l));
+  // the rarity line, tidied up even when the reader garbles part of it ("SPECIAL ILLUSTRATION FAH")
+  function rarityOf(text) {
+    const t = String(text || "").toUpperCase();
+    if (/SPECIAL\s*ILL|SPECIAL\s*ILUS/.test(t)) return "SPECIAL ILLUSTRATION RARE";
+    if (/SPECIAL\s*ART/.test(t)) return "SPECIAL ART RARE";
+    if (/HYPER\s*R/.test(t)) return "HYPER RARE";
+    if (/\bULTRA\s*R|^\W*L?TRA\s+RARE/m.test(t)) return "ULTRA RARE";
+    if (/DOUBLE\s*R/.test(t)) return "DOUBLE RARE";
+    if (/\bILL?US(T|TR|TRATION)?\.?\s*(R|$)|^\W*ILLUSTRATION\b/m.test(t)) return "ILLUSTRATION RARE";
+    if (/\bSUPER\s*RARE\b/.test(t)) return "SUPER RARE";
+    if (/\bART\s*RARE\b/.test(t)) return "ART RARE";
+    return "";
+  }
   function nameOf(lines) {
+    nameOf.weak = false;
+    lines = lines.filter(l => !isRarityLine(l));
     const hashLine = lines.find(l => /#\s?[A-Z]{0,4}\d+/i.test(l));
     if (hashLine) {
       const n = stripGrade(hashLine.replace(/^.*?#\s?[A-Z]{0,4}[\d\/]+\s*/i, ""));
@@ -91,8 +107,9 @@
       const n = stripGrade(lines[yi + 1].replace(/#\s?[A-Z]{0,4}[\d\/]+/gi, ""));
       if ((n.match(/[A-Za-z]/g) || []).length >= 3 && !/^(SUPER|SPECIAL|ILLUSTRATION|ART|HOLO|1ST)\b/i.test(n)) return n;
     }
-    const cand = lines.filter(l => /[a-z]{3}/i.test(l) && !/^\d{4}\b/.test(l) && !GRADE_RE.test(l));
-    return stripGrade(cand.sort((a, b) => b.length - a.length)[0] || lines[0] || "");
+    const cand = lines.filter(l => /[a-z]{3}/i.test(l) && !/^\d{4}\b/.test(l) && !GRADE_RE.test(l) && !isRarityLine(l));
+    nameOf.weak = true;
+    return stripGrade(cand.sort((a, b) => b.length - a.length)[0] || "");
   }
 
   /* ---------- the grade is the number printed directly above the cert number ---------- */
@@ -160,6 +177,8 @@
       gradeWord: g ? g.word : "",
       gradeSure: !!(g && g.sure),
       name: dejunk(nameOf(lines.filter(l => !(cert && l.includes(cert))))),
+      nameWeak: nameOf.weak,
+      rarity: rarityOf(text),
       set: dejunk(stripGrade(setLine.replace(/\b(199\d|20[0-3]\d)\b/, "").replace(/#\s?[A-Z]{0,4}[\d\/]+/gi, ""))),
       year,
       desc
@@ -211,5 +230,5 @@
     return String(name || "").split(/(\s+|-)/).map(t => /^\s+$|^-$/.test(t) || !t ? t : fixWord(t, DICT)).join("").trim();
   }
 
-  root.Label = { cleanName: n => dejunk(stripGrade(String(n || ""))), readLabel, certOf, gradeOf, fixName, gradeFromBoxes, gradeAboveCert };
+  root.Label = { rarityOf, cleanName: n => dejunk(stripGrade(String(n || ""))), readLabel, certOf, gradeOf, fixName, gradeFromBoxes, gradeAboveCert };
 })(typeof window !== "undefined" ? window : globalThis);

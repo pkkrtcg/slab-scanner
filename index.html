@@ -97,6 +97,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .seg button[data-t=t2][aria-pressed=true]{background:var(--blue);color:#fff}
 .seg button[data-t=t3][aria-pressed=true]{background:var(--green);color:#fff}
 .seg button[data-t=misc][aria-pressed=true]{background:var(--grey);color:#fff}
+.seg.six{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}.seg.six button{font-size:11px}
+.seg button[data-t=unk][aria-pressed=true]{background:#f08a00;color:#fff}
 #list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 12px calc(env(safe-area-inset-bottom) + 20px);border-top:1px solid var(--line)}
 .row{width:100%;text-align:left;display:grid;grid-template-columns:58px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line)}
 .row img,.row .ph{width:58px;height:80px;border-radius:8px;object-fit:cover;background:var(--soft)}
@@ -113,6 +115,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .tier.t2{background:var(--blue);color:#fff}
 .tier.t3{background:var(--green);color:#fff}
 .tier.misc{background:var(--soft);color:var(--mute)}
+.tier.unk{background:#fff1d6;color:#8a4b00}
 .flag{color:var(--warn);font-weight:700}
 .caution{display:inline-block;margin-left:4px;padding:2px 8px;border-radius:999px;background:#fff1d6;color:#8a4b00;font-weight:800;font-size:12px;white-space:nowrap}
 .why.cwarn{background:#fff1d6;color:#5c3300}
@@ -186,8 +189,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
       <path d="M2 30V12a10 10 0 0 1 10-10h18M120 2h18a10 10 0 0 1 10 10v18M148 180v18a10 10 0 0 1-10 10h-18M30 208H12A10 10 0 0 1 2 198v-18" stroke="#2fd27a" stroke-width="4" fill="none" stroke-linecap="round"/>
     </svg>
   </div>
-  <h1>Scan your slabs</h1>
-  <p>Hold each slab in the frame with its label at the top. It reads the cert and grade, snaps a photo and sorts it into Tier 1, 2, 3 or 4.</p>
+  <h1>Scan your PSA slabs</h1>
+  <p>Hold each PSA slab in the frame with its label at the top. It reads the cert and grade, snaps a photo and sorts it into Tier 1, 2, 3 or 4.</p>
   <button class="cta" id="go">Start scanning</button>
   <button class="ghost" id="viewList">View my list</button>
   <button class="ghost" id="startSettings">Settings &amp; PSA token</button>
@@ -207,6 +210,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
     <button data-t="t2" aria-pressed="false"><b id="n2">0</b>Tier 2</button>
     <button data-t="t3" aria-pressed="false"><b id="n3">0</b>Tier 3</button>
     <button data-t="misc" aria-pressed="false"><b id="n4">0</b>Tier 4</button>
+    <button data-t="unk" id="segUnk" aria-pressed="false" hidden><b id="n5">0</b>Unknown</button>
   </div>
   <div id="list"></div>
 </section>
@@ -239,8 +243,6 @@ button{cursor:pointer;border:0;background:none;padding:0}
     </div>
 
     <div class="sec"><h4>Scanning</h4>
-      <div class="field"><label for="defco">Grader when the label doesn't say</label>
-        <select id="defco"><option>PSA</option><option>CGC</option><option>BGS</option><option>SGC</option><option>TAG</option></select></div>
       <label class="switch">Beep on scan <input type="checkbox" id="sound" checked></label>
       <label class="switch">Look up PSA certs <input type="checkbox" id="usepsa" checked></label>
       <div class="field"><label for="psatoken">PSA API token</label>
@@ -259,7 +261,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
     </div>
 
     <div class="sec"><h4>How tiers work</h4>
-      <p class="small"><b>Tier 1:</b> any Pokémon SIR / SAR, or any card of a listed character.<br><b>Tier 2 (Pokémon):</b> <span id="t2rules"></span>.<br><b>Tier 3 (Pokémon):</b> <span id="t3rules"></span>.<br><b>Tier 4:</b> everything else. Each slab gets the highest tier it fits.</p>
+      <p class="small"><b>Tier 1:</b> any Pokémon SIR / SAR, or any card of a listed character.<br><b>Tier 2 (Pokémon):</b> <span id="t2rules"></span>.<br><b>Tier 3 (Pokémon):</b> <span id="t3rules"></span>.<br><b>Tier 4:</b> everything else.<br><b>Unknown tier:</b> Japanese Shiny Ultra Rares (SSR), always marked "Proceed with caution". Each slab gets the highest tier it fits.</p>
     </div>
   </div>
 </div>

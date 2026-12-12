@@ -7,12 +7,12 @@ const store = {
 };
 const { NAMES } = Rules;
 const READY = "Line up the slab — label at the top";
-const SHORT = { t1: "Tier 1", t2: "Tier 2", t3: "Tier 3", misc: "Tier 4" };
+const SHORT = { t1: "Tier 1", t2: "Tier 2", t3: "Tier 3", misc: "Tier 4", unk: "Unknown" };
 
 let lists = store.get("ss.lists", Rules.DEFAULT_LISTS);
 let slabs = store.get("ss.slabs", []);
 let psaCache = store.get("ss.psa", {});
-let settings = Object.assign({ defco: "PSA", sound: true, usepsa: true }, store.get("ss.settings", {}));
+let settings = Object.assign({ sound: true, usepsa: true }, store.get("ss.settings", {}), { defco: "PSA" });   // PSA slabs only
 let view = "all";
 let psaAvailable = false;
 
@@ -224,13 +224,13 @@ function certLink(s) {
   const n = String(s.cert || "").replace(/\D/g, ""), co = (s.grade.company || "").toUpperCase();
   if (n.length < 5) return "";
   if (co === "PSA") return `<a class="btn soft" href="https://www.psacard.com/cert/${n}" target="_blank" rel="noopener">View cert on PSA</a>`;
-  if (co === "CGC") return `<a class="btn soft" href="https://www.cgccards.com/certlookup/${n}/" target="_blank" rel="noopener">View cert on CGC</a>`;
   return "";
 }
 function render() {
-  const groups = { t1: [], t2: [], t3: [], misc: [] };
+  const groups = { t1: [], t2: [], t3: [], misc: [], unk: [] };
   for (const s of slabs) groups[placed(s).tier].push(s);
-  $("nAll").textContent = slabs.length; $("n1").textContent = groups.t1.length; $("n2").textContent = groups.t2.length; $("n3").textContent = groups.t3.length; $("n4").textContent = groups.misc.length;
+  $("nAll").textContent = slabs.length; $("n1").textContent = groups.t1.length; $("n2").textContent = groups.t2.length; $("n3").textContent = groups.t3.length; $("n4").textContent = groups.misc.length; $("n5").textContent = groups.unk.length;
+  $("segUnk").hidden = !groups.unk.length && view !== "unk"; document.querySelector(".seg").classList.toggle("six", !$("segUnk").hidden);
   $("count").textContent = slabs.length + (slabs.length === 1 ? " slab" : " slabs");
   document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.t === view));
   const items = view === "all" ? slabs : groups[view];
@@ -352,8 +352,8 @@ function openDetail(id) {
           <select id="fGrade">${GRADES.map(g => `<option value="${g}"${String(s.grade.grade) === g ? " selected" : ""}>${g === "" ? "Not set" : g === "A" ? "Authentic" : g}</option>`).join("")}</select></div>
       </div>
       <div class="field"><label for="fTier">Tier</label>
-        <select id="fTier">${["auto", "t1", "t2", "t3", "misc"].map(t => `<option value="${t}"${(s.override || "auto") === t ? " selected" : ""}>${t === "auto" ? "Automatic (" + NAMES[Rules.classify(s, lists).tier] + ")" : NAMES[t]}</option>`).join("")}</select></div>
-      ${Rules.caution(s) ? '<div class="why cwarn"><b>⚠ ' + Rules.CAUTION + '</b>EX era holo (2003–2007). These are hard to judge, so check the card closely before buying.</div>' : ""}
+        <select id="fTier">${["auto", "t1", "t2", "t3", "misc", "unk"].map(t => `<option value="${t}"${(s.override || "auto") === t ? " selected" : ""}>${t === "auto" ? "Automatic (" + NAMES[Rules.classify(s, lists).tier] + ")" : NAMES[t]}</option>`).join("")}</select></div>
+      ${Rules.caution(s) ? '<div class="why cwarn"><b>⚠ ' + Rules.CAUTION + '</b>' + esc(Rules.cautionWhy(s)) + '</div>' : ""}
       <div class="why"><b>Why ${esc(NAMES[p.tier])}</b>${esc(p.why)}</div>
     </div>
     <div class="acts">
@@ -396,6 +396,7 @@ $("add").addEventListener("click", () => {
     const s = addSlab({ cert, certSure: true, company: "PSA", name: "Cert " + cert, source: "manual" });
     $("manual").value = ""; showModal("settings", false); setSheet(true); return;
   }
+  if (/\b(CGC|BGS|BECKETT|SGC)\b/i.test(v)) { $("manual").setCustomValidity("This scanner is for PSA slabs only"); $("manual").reportValidity(); return; }
   const l = Label.readLabel(v.replace(/\s+(?=(GEM|MINT|NM|EX|VG)\b)/i, "\n"), settings.defco);
   const typed = Rules.parseText(v, lists);
   const gm = v.match(/\b(PSA|CGC|BGS|SGC|TAG)\s*(10|[1-9](?:\.5)?)\b/i);
@@ -416,7 +417,7 @@ $("csv").addEventListener("click", () => {
   document.body.appendChild(a); a.click(); a.remove();
 });
 $("copy").addEventListener("click", async () => {
-  const txt = ["t1", "t2", "t3", "misc"].map(t => {
+  const txt = ["t1", "t2", "t3", "misc", "unk"].filter(t => t !== "unk" || slabs.some(s => placed(s).tier === "unk")).map(t => {
     const g = rows().filter(r => r[0] === NAMES[t]);
     return `${NAMES[t]} (${g.length})\n` + g.map(r => `- ${r[1]}${r[2] ? " · " + r[2] : ""} · ${[r[5], r[6]].filter(Boolean).join(" ")}${r[7] ? " · cert " + r[7] : ""}${r[9] ? " · ⚠ " + r[9].toUpperCase() : ""}`).join("\n");
   }).join("\n\n");
@@ -427,9 +428,9 @@ $("clear").addEventListener("click", () => {
   if ($("clear").dataset.armed) { slabs = []; for (const k in photos) delete photos[k]; photoDB.clear(); save(); render(); $("clear").textContent = "Clear all slabs"; delete $("clear").dataset.armed; showModal("settings", false); }
   else { $("clear").dataset.armed = 1; $("clear").textContent = "Tap again to clear everything"; setTimeout(() => { $("clear").textContent = "Clear all slabs"; delete $("clear").dataset.armed; }, 3000); }
 });
-$("defco").value = settings.defco; $("sound").checked = settings.sound; $("usepsa").checked = settings.usepsa;
-["defco", "sound", "usepsa"].forEach(id => $(id).addEventListener("change", () => {
-  settings = { defco: $("defco").value, sound: $("sound").checked, usepsa: $("usepsa").checked };
+$("sound").checked = settings.sound; $("usepsa").checked = settings.usepsa;
+["sound", "usepsa"].forEach(id => $(id).addEventListener("change", () => {
+  settings = { defco: "PSA", sound: $("sound").checked, usepsa: $("usepsa").checked };
   store.set("ss.settings", settings); checkPsa();
 }));
 $("psatoken").value = psaToken;
@@ -578,7 +579,7 @@ function readBarcode(canvas) {
    Each frame can vote for a cert three ways: the barcode (counts most), a digits-only text pass,
    and the normal text pass. A cert is accepted when the barcode has read it, or the text passes
    agree on it across frames and clearly outvote any other reading. */
-const fresh = () => ({ votes: {}, barcode: {}, best: null, grades: {}, gradeReads: {}, names: {}, frames: 0, misses: 0 });
+const fresh = () => ({ votes: {}, barcode: {}, best: null, grades: {}, gradeReads: {}, names: {}, sets: {}, years: {}, rarities: {}, frames: 0, misses: 0 });
 let cand = fresh();
 let cooldownCert = "", cooldownUntil = 0;
 const wordsOf = d => d.words && d.words.length ? d.words : (d.blocks || []).flatMap(b => (b.paragraphs || []).flatMap(p => (p.lines || []).flatMap(l => l.words || [])));
@@ -604,6 +605,12 @@ function vote(cert, n) { if (cert) cand.votes[cert] = (cand.votes[cert] || 0) + 
 const nameExtras = () => [...lists.pokemon, ...lists.disney, ...lists.onepiece];
 function handleText(text, extra = {}) {
   const l = Label.readLabel(text, settings.defco, extra.words);
+  // PSA slabs only: a CGC / Beckett / SGC label is skipped, never saved
+  if (l.company && l.company !== "PSA") {
+    cand = fresh(); $("frame").classList.remove("hit");
+    status("Not a PSA slab (" + l.company + "). This scanner only takes PSA.", true);
+    return null;
+  }
   // the number right above the cert, read by the digits-only pass, is the grade
   if (extra.aboveGrade) { if (l.grade !== extra.aboveGrade) l.gradeWord = ""; l.grade = extra.aboveGrade; l.gradeSure = true; }
   if (l.name) l.name = Label.fixName(l.name, nameExtras());
@@ -615,7 +622,7 @@ function handleText(text, extra = {}) {
   cand.misses = 0; cand.frames++;
   if (bar) { vote(bar, 5); cand.barcode[bar] = true; }
   // PSA cert numbers are 8 or 9 digits; a text read of another length on a PSA label is a misread
-  const okLen = c => !c || (l.company || settings.defco) !== "PSA" || c.length === 8 || c.length === 9;
+  const okLen = c => !c || c.length === 8 || c.length === 9;
   if (okLen(digits)) vote(digits, 2);
   if (okLen(l.cert)) vote(l.cert, 1);
   if (!Object.keys(cand.votes).length) return null;
@@ -624,7 +631,11 @@ function handleText(text, extra = {}) {
     cand.grades[l.grade] = (cand.grades[l.grade] || 0) + (l.gradeSure ? 3 : 1);
     if (!cand.gradeReads[l.grade] || (l.gradeSure && !cand.gradeReads[l.grade].gradeSure)) cand.gradeReads[l.grade] = l;
   }
-  if (l.name && l.name.length >= 3) cand.names[l.name] = (cand.names[l.name] || 0) + 1;
+  // a name read from its proper place on the label counts 3 times; a best guess counts once
+  if (l.name && l.name.length >= 3) cand.names[l.name] = (cand.names[l.name] || 0) + (l.nameWeak ? 1 : 3);
+  if (l.set && l.set.length >= 3) cand.sets[l.set] = (cand.sets[l.set] || 0) + 1;
+  if (l.year) cand.years[l.year] = (cand.years[l.year] || 0) + 1;
+  if (l.rarity) cand.rarities[l.rarity] = (cand.rarities[l.rarity] || 0) + 1;
   const score = r => (r.gradeSure ? 100 : r.grade ? 50 : 0) + Math.min(r.desc.length, 49);
   if (!cand.best || score(l) > score(cand.best)) cand.best = l;
 
@@ -640,14 +651,27 @@ function handleText(text, extra = {}) {
   const topGrade = gRank[0] ? gRank[0][0] : "", topG = gRank[0] ? gRank[0][1] : 0, nextG = gRank[1] ? gRank[1][1] : 0;
   const agreed = !!topGrade && topG >= 3 && topG >= nextG * 2;
   status(`Reading… cert ${lead}${topGrade ? " · grade " + topGrade + (agreed ? "" : "?") : ""}`, false, true);
-  if (!certOk && cand.frames < 10) return null;
-  if (!agreed && cand.frames < 10) return null;
+  // Only save (and take the photo) on a frame where the WHOLE label is readable:
+  // the cert, the grade above it, the card name on its own line and the year/set line.
+  const strongName = Object.values(cand.names).some(v => v >= 3);
+  const certHere = l.cert === lead || digits === lead || bar === lead;
+  const nameHere = !!l.name && l.name.length >= 3 && !l.nameWeak;
+  const setHere = !!(l.year || l.set);
+  const missing = !certHere || !certOk ? "cert" : !l.grade || !agreed ? "grade" : !nameHere || !strongName ? "card name" : !setHere ? "year and set" : "";
+  if (missing) {
+    status(cand.frames > 25 ? "Still can't read the " + missing + ". Move closer, fill the dashed box with the label and tilt to cut glare."
+      : `Reading… waiting for the ${missing}`, false, true);
+    return null;
+  }
 
-  const certSure = !!(cand.barcode[lead] || (leadVotes >= 6 && leadVotes >= runnerUp * 2));
+  const certSure = true;
   // the name read most often across the frames wins
   const topName = Object.entries(cand.names).sort((x, y) => y[1] - x[1])[0];
   const gr = topGrade ? cand.gradeReads[topGrade] : null;
-  const chosen = { ...b, cert: lead, name: topName ? topName[0] : b.name,
+  const top = o => (Object.entries(o).sort((x, y) => y[1] - x[1])[0] || [])[0] || "";
+  const rarity = top(cand.rarities);
+  const chosen = { ...b, cert: lead, name: topName ? topName[0] : b.name, set: top(cand.sets) || b.set, year: top(cand.years) || b.year,
+    desc: [b.desc, rarity && !b.desc.toUpperCase().includes(rarity) ? rarity : ""].filter(Boolean).join(" "),
     grade: topGrade, gradeWord: gr ? gr.gradeWord : "", gradeSure: agreed };
   cand = fresh();
   cooldownCert = lead; cooldownUntil = Date.now() + 4000;

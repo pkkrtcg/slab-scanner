@@ -27,8 +27,8 @@
   ];
 
   // "misc" is kept as the internal key for Tier 4 so lists saved before Tier 3/4 existed still load.
-  const NAMES = { t1: "Tier 1", t2: "Tier 2", t3: "Tier 3", misc: "Tier 4" };
-  const TIERS = ["t1", "t2", "t3", "misc"];
+  const NAMES = { t1: "Tier 1", t2: "Tier 2", t3: "Tier 3", misc: "Tier 4", unk: "Unknown tier" };
+  const TIERS = ["t1", "t2", "t3", "misc", "unk"];
 
   // Tier 3 (AC List): checked after Tier 1 and 2. Vintage holo / non-holo are decided in classify().
   const T3 = [
@@ -38,6 +38,7 @@
     ["secret_rare", "Secret rare (rainbow)"],
     ["modern_full_art", "Modern full art (ultra rare)"],
     ["half_art_ex", "Half art ex"],
+    ["half_art_rule", "Half art GX / V / VMAX / VSTAR"],
     ["low_grade_holo_vintage", "Low grade holo vintage"],
     ["non_holo_vintage", "Non-holo vintage"]
   ];
@@ -50,7 +51,7 @@
     const line = String(text || "");
     const t = line.toLowerCase();
     const f = {};
-    f.sir_sar = /\b(sir|sar)\b|special\s?(ill(?:ust(?:ration|r)?|us)?\.?|art)\s?rare|\bs\.i\.r\b/i.test(line);
+    f.sir_sar = /\b(sir|sar)\b|special\s?(ill(?:ust(?:ration|r)?|us)?\.?|art)\s?rare|special\s?illus|special\s?art\b|\bs\.i\.r\b/i.test(line);
     for (const r of T2) if (r[2]) f[r[0]] = r[2].test(line);
     // Rarity stars (Scarlet & Violet era on): 1 gold star = Illustration Rare, 2 = Special Illustration Rare, 3 = Hyper Rare.
     // Older cards with a single star are Gold Stars (2004-2007), so the year decides what one star means.
@@ -100,6 +101,9 @@
     const special = f.sir_sar || f.ir_ar || f.alternate_art || f.vmax_alt_or_trainer_gallery || f.tag_team || fullArt ||
       f.hyper_rare || f.secret_rare || f.modern_full_art || f.gold_star;
     f.half_art_ex = cardEx && !mega && !special;
+    // half art GX / V / VMAX / VSTAR are Tier 3 like half art ex
+    f.half_art_rule = /\b(gx|v|vmax|vstar|v-star)\b/i.test(line) && !mega && !special && !urSr && !f.lv_x && !f.prime;
+    f.jp_shiny_ultra = /\bssr\b|shiny\s?super\s?rare/i.test(line) || (/japanese|\bjp\b/i.test(line) && /shiny\s?ultra\s?rare/i.test(line));
     f.first_edition = /1st\s?ed|first\s?ed/i.test(line);
     f.holo = /(\b|_)holo(foil)?\b/i.test(line) && !/rev(erse|\.)?\s?holo/i.test(line);
     const yr = (line.match(/\b(199\d|20[0-3]\d)\b/) || [])[1];
@@ -110,7 +114,7 @@
     f.vintage_holo = vintageHolo && f.holo;
     // EX era holos are hard to judge, so they always get a warning
     if (/skyridge|aquapolis|expedition|e-?reader/i.test(line)) f.ex_era = false;
-    f.caution = !!(f.ex_era && f.holo);
+    f.caution = !!(f.ex_era && f.holo) || f.jp_shiny_ultra;
 
     let fr = "unknown";
     if (/lorcana|disney/.test(t)) fr = "disney";
@@ -126,13 +130,15 @@
     const f = c.flags || {};
     const fr = c.franchise || "unknown";
     const hay = [c.name, c.desc].join(" | ").toLowerCase();
-    if ((fr === "pokemon" || fr === "unknown") && f.sir_sar) return { tier: "t1", why: "Special Illustration / Special Art Rare" };
+    if (f.sir_sar) return { tier: "t1", why: "Special Illustration / Special Art Rare" };
     for (const [key, label] of [["pokemon", "Pokémon"], ["disney", "Disney"], ["onepiece", "One Piece"]]) {
       if (fr !== key && fr !== "unknown") continue;
       const hit = lists[key].find(n => hasWord(hay, n));
       if (hit) return { tier: "t1", why: `${label} goat: ${hit}` };
     }
     const g = c.grade || {};
+    // Japanese Shiny Ultra Rares (SSR) are Tier 4 even though they are ex full arts (character cards stay Tier 1 above)
+    if ((fr === "pokemon" || fr === "unknown") && f.jp_shiny_ultra) return { tier: "unk", why: "Japanese Shiny Ultra Rare (SSR): tier not decided yet" };
     if (fr === "pokemon" || fr === "unknown") {
       const psa6 = /psa/i.test(g.company || "") && Number(g.grade) >= 6;
       if (f.e_reader) return { tier: "t2", why: "e-Reader card" };
@@ -158,6 +164,11 @@
   }
 
   const CAUTION = "Proceed with caution";
-  const caution = c => !!(c && c.flags && c.flags.caution);
-  root.Rules = { DEFAULT_LISTS, T2, T3, NAMES, TIERS, CAUTION, caution, parseText, classify, hasWord };
+  const caution = c => !!(c && c.flags && (c.flags.caution || c.flags.jp_shiny_ultra));
+  const cautionWhy = c => {
+    const f = (c && c.flags) || {};
+    if (f.jp_shiny_ultra) return "Japanese Shiny Ultra Rare (SSR). There's no set tier for these yet, so check the price before buying.";
+    return "EX era holo (2003–2007). These are hard to judge, so check the card closely before buying.";
+  };
+  root.Rules = { DEFAULT_LISTS, T2, T3, NAMES, TIERS, CAUTION, caution, cautionWhy, parseText, classify, hasWord };
 })(typeof window !== "undefined" ? window : globalThis);
