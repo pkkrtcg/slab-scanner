@@ -40,6 +40,7 @@ function buildSlab(info) {
   return {
     id: info.cert || Math.random().toString(36).slice(2, 10),
     cert: info.cert || "",
+    certSure: info.certSure !== false,
     name: info.name || "Unknown card",
     set: info.set || "",
     year: info.year || parsed.year || "",
@@ -116,7 +117,7 @@ function showLast(s) {
   el.className = p.tier; el.hidden = false;
   el.innerHTML = `<b>${esc(NAMES[p.tier])}</b><div>${esc(s.name)}${s.set ? " · " + esc(s.set) : ""}</div>
     <div class="gbig">${s.grade.grade ? esc(gradeText(s)) : "Grade not read"}</div>
-    <div class="g">${s.cert ? "cert " + esc(s.cert) : ""}${s.source === "PSA" ? " · PSA verified" : ""}</div>
+    <div class="g">${s.cert ? "cert " + esc(s.cert) : "no cert"}${s.certSure === false ? " · <strong>check this number</strong>" : ""}${s.source === "PSA" ? " · PSA verified" : ""} <button class="mini" data-name="${esc(s.id)}">Fix name</button><button class="mini" data-cert="${esc(s.id)}">Fix cert</button></div>
     <div class="note">${esc(p.why)}</div>`;
 }
 
@@ -142,7 +143,7 @@ function render() {
   const items = groups[view];
   $("list").innerHTML = items.length ? items.map(s => {
     const p = placed(s);
-    const meta = [s.set, s.number ? "#" + s.number : "", s.cert ? "cert " + s.cert : "", s.source === "PSA" ? "PSA verified" : ""].filter(Boolean).join(" · ");
+    const meta = [s.set, s.number ? "#" + s.number : "", s.cert ? "cert " + s.cert + (s.certSure === false ? " (check)" : "") : "", s.source === "PSA" ? "PSA verified" : ""].filter(Boolean).join(" · ");
     return `<div class="item">
       <div class="top"><span class="gb${s.grade.grade ? "" : " none"}">${esc(s.grade.grade ? gradeText(s, true) : "No grade")}</span><div class="nm">${esc(s.name)}</div></div>
       ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
@@ -150,6 +151,8 @@ function render() {
       <div class="acts">
         <select data-id="${esc(s.id)}" aria-label="Move slab">${["auto", "t1", "t2", "misc"].map(t => `<option value="${t}"${(s.override || "auto") === t ? " selected" : ""}>${t === "auto" ? "Auto tier" : "Move to " + NAMES[t]}</option>`).join("")}</select>
         <select data-grade="${esc(s.id)}" aria-label="Set grade">${GRADES.map(g => `<option value="${g}"${String(s.grade.grade) === g ? " selected" : ""}>${g === "" ? "Grade ?" : g === "A" ? "Authentic" : "Grade " + g}</option>`).join("")}</select>
+        <button data-name="${esc(s.id)}">Fix name</button>
+        <button data-cert="${esc(s.id)}">Fix cert</button>
         <button data-del="${esc(s.id)}">Remove</button>
         ${certLink(s)}
       </div></div>`;
@@ -160,7 +163,29 @@ $("list").addEventListener("change", e => {
   const gid = e.target.dataset.grade;
   if (gid) { const s = slabs.find(x => x.id === gid); s.grade.grade = e.target.value; s.grade.sure = true; s.grade.word = ""; s.grade.edited = true; if (!s.grade.company) s.grade.company = settings.defco; save(); render(); if (lastId === s.id) showLast(s); return; }
   const id = e.target.dataset.id; if (!id) return; const s = slabs.find(x => x.id === id); s.override = e.target.value === "auto" ? null : e.target.value; save(); render(); });
-$("list").addEventListener("click", e => { const id = e.target.dataset.del; if (!id) return; slabs = slabs.filter(x => x.id !== id); save(); render(); });
+function fixCert(id) {
+  const s = slabs.find(x => x.id === id); if (!s) return;
+  const v = window.prompt("Cert number for " + s.name, s.cert || "");
+  if (v == null) return;
+  const n = v.replace(/\D/g, "");
+  if (n.length < 5) { status("That doesn't look like a cert number.", true); return; }
+  if (slabs.some(x => x !== s && x.cert === n)) { status("Cert " + n + " is already in your list.", true); return; }
+  s.cert = n; s.certSure = true; save(); render(); if (lastId === s.id) showLast(s);
+  status("Cert updated to " + n + ".");
+  enrich(s);
+}
+function fixName(id) {
+  const s = slabs.find(x => x.id === id); if (!s) return;
+  const v = window.prompt("Card name (as on the label)", s.name || "");
+  if (v == null || !v.trim()) return;
+  s.name = v.trim();
+  const p = Rules.parseText([s.year, s.set, s.name, s.desc].join(" "), lists);
+  s.franchise = p.franchise; s.flags = p.flags;
+  save(); render(); if (lastId === s.id) showLast(s);
+  status("Name updated — tier re-checked.");
+}
+$("last").addEventListener("click", e => { if (e.target.dataset.name) return fixName(e.target.dataset.name); const id = e.target.dataset.cert; if (id) fixCert(id); });
+$("list").addEventListener("click", e => { if (e.target.dataset.name) return fixName(e.target.dataset.name); if (e.target.dataset.cert) return fixCert(e.target.dataset.cert); const id = e.target.dataset.del; if (!id) return; slabs = slabs.filter(x => x.id !== id); save(); render(); });
 
 /* ---------------- manual add ---------------- */
 $("add").addEventListener("click", () => {
@@ -265,37 +290,96 @@ function drawForOcr(src, sx, sy, sw, sh) {
   return work;
 }
 
-// A cert must be read the same way on 2 frames in a row before it counts.
-let candidate = { cert: "", hits: 0, best: null, grades: {} };
+/* ---------------- barcode ---------------- */
+// PSA and CGC labels carry a barcode that encodes the cert number exactly, so it beats reading the digits.
+let zx = null, zxReady = null;
+function getBarcode() {
+  if (!zxReady) zxReady = (async () => {
+    if (!window.ZXing) await loadScript("https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js");
+    const Z = window.ZXing, hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39, Z.BarcodeFormat.ITF, Z.BarcodeFormat.CODABAR, Z.BarcodeFormat.QR_CODE, Z.BarcodeFormat.DATA_MATRIX]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    const r = new Z.MultiFormatReader(); r.setHints(hints);
+    zx = { Z, r };
+    return zx;
+  })();
+  return zxReady;
+}
+function readBarcode(canvas) {
+  if (!zx) return "";
+  const { Z, r } = zx;
+  try {
+    const bmp = new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)));
+    const txt = r.decode(bmp).getText();
+    r.reset();
+    const m = String(txt).match(/(\d{7,10})(?!.*\d{7,10})/); // a QR may hold a link ending in the cert
+    return m ? m[1] : "";
+  } catch (e) { try { r.reset(); } catch (_) {} return ""; }
+}
+
+/* ---------------- deciding on a cert ----------------
+   Each frame can vote for a cert three ways: the barcode (counts most), a digits-only text pass,
+   and the normal text pass. A cert is accepted when the barcode has read it, or the text passes
+   agree on it across frames and clearly outvote any other reading. */
+const fresh = () => ({ votes: {}, barcode: {}, best: null, grades: {}, names: {}, frames: 0, misses: 0 });
+let cand = fresh();
 let cooldownCert = "", cooldownUntil = 0;
 async function readFrame(canvas) {
   const w = await getWorker();
+  const bar = readBarcode(canvas);
   const { data } = await w.recognize(canvas);
-  return handleText(data.text || "");
+  let digits = "";
+  const l0 = Label.readLabel(data.text || "", settings.defco);
+  if (l0.cert || bar) {
+    // second pass that can only see digits: fixes O/0, B/8, S/5 and friends
+    await w.setParameters({ tessedit_char_whitelist: "0123456789" });
+    try { digits = Label.certOf((await w.recognize(canvas)).data.text || ""); } finally { await w.setParameters({ tessedit_char_whitelist: "" }); }
+  }
+  return handleText(data.text || "", { bar, digits });
 }
-function handleText(text) {
+function vote(cert, n) { if (cert) cand.votes[cert] = (cand.votes[cert] || 0) + n; }
+const nameExtras = () => [...lists.pokemon, ...lists.disney, ...lists.onepiece];
+function handleText(text, extra = {}) {
   const l = Label.readLabel(text, settings.defco);
-  if (!l.cert) { candidate = { cert: "", hits: 0, best: null, grades: {} }; $("guide").classList.remove("hit"); return null; }
-  if (l.cert === cooldownCert && Date.now() < cooldownUntil) return null;
+  if (l.name) l.name = Label.fixName(l.name, nameExtras());
+  const bar = extra.bar || "", digits = extra.digits || "";
+  if (!l.cert && !bar && !digits) {
+    if (++cand.misses >= 3) { cand = fresh(); $("guide").classList.remove("hit"); }
+    return null;
+  }
+  cand.misses = 0; cand.frames++;
+  if (bar) { vote(bar, 5); cand.barcode[bar] = true; }
+  vote(digits, 2);
+  vote(l.cert, 1);
+  if (l.grade) cand.grades[l.grade] = (cand.grades[l.grade] || 0) + 1;
+  if (l.name && l.name.length >= 3) cand.names[l.name] = (cand.names[l.name] || 0) + 1;
   const score = r => (r.gradeSure ? 100 : r.grade ? 50 : 0) + Math.min(r.desc.length, 49);
-  if (l.cert === candidate.cert) {
-    candidate.hits++;
-    if (l.grade) candidate.grades[l.grade] = (candidate.grades[l.grade] || 0) + 1;
-    if (!candidate.best || score(l) > score(candidate.best)) candidate.best = l;
-  } else candidate = { cert: l.cert, hits: 1, best: l, grades: l.grade ? { [l.grade]: 1 } : {} };
+  if (!cand.best || score(l) > score(cand.best)) cand.best = l;
+
+  const ranked = Object.entries(cand.votes).sort((a, b) => b[1] - a[1]);
+  const [lead, leadVotes] = ranked[0];
+  const runnerUp = ranked[1] ? ranked[1][1] : 0;
+  if (lead === cooldownCert && Date.now() < cooldownUntil) return null;
   $("guide").classList.add("hit");
-  const b = candidate.best;
-  // Accept once the grade is confirmed: word and number agree, or the same grade read twice.
-  const agreed = b.grade && (b.gradeSure || candidate.grades[b.grade] >= 2);
-  status(b.grade ? `Reading cert ${l.cert} · grade ${b.grade}…` : `Reading cert ${l.cert} · looking for the grade…`);
-  if (candidate.hits < 2 || (!agreed && candidate.hits < 6)) return null;
-  const best = candidate.best;
-  candidate = { cert: "", hits: 0, best: null, grades: {} };
-  cooldownCert = best.cert; cooldownUntil = Date.now() + 4000;
-  const s = addSlab({ ...best, source: "camera" });
+
+  const certOk = cand.barcode[lead] || (leadVotes >= 6 && leadVotes >= runnerUp * 2);
+  const b = cand.best;
+  const agreed = b.grade && (b.gradeSure || cand.grades[b.grade] >= 2);
+  status(`Reading cert ${lead}${cand.barcode[lead] ? " (barcode)" : ""} · ${b.grade ? "grade " + b.grade : "looking for the grade"}…`);
+  if (!certOk && cand.frames < 10) return null;
+  if (!agreed && cand.frames < 6) return null;
+
+  const certSure = !!(cand.barcode[lead] || (leadVotes >= 6 && leadVotes >= runnerUp * 2));
+  // the name read most often across the frames wins
+  const topName = Object.entries(cand.names).sort((x, y) => y[1] - x[1])[0];
+  const chosen = { ...b, cert: lead, name: topName ? topName[0] : b.name };
+  cand = fresh();
+  cooldownCert = lead; cooldownUntil = Date.now() + 4000;
+  const s = addSlab({ ...chosen, certSure, source: "camera" });
   if (s) {
     beep(); flash();
-    if (!s.grade.grade) status("Got " + s.name + " but couldn't read the grade — set it in the list below.", true);
+    if (!certSure) status(`Got ${s.name}, but double-check cert ${s.cert} — tap Fix cert if it's wrong.`, true);
+    else if (!s.grade.grade) status("Got " + s.name + " but couldn't read the grade — set it in the list below.", true);
     else status(`Got it — ${s.name}, ${s.grade.company} ${s.grade.grade}. Next slab.`);
   }
   return s;
@@ -321,6 +405,7 @@ async function startCamera() {
   $("start").hidden = true; $("guide").hidden = false; $("camtools").hidden = false;
   try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (e) {}
   status("Loading text reader…");
+  getBarcode().catch(() => {});
   try { await getWorker(); } catch (e) { status("Couldn't load the text reader. Check your connection and reload.", true); return; }
   running = true; $("pause").textContent = "Pause";
   status("Scanning — hold a slab label in the box.");
@@ -357,7 +442,7 @@ if (!navigator.mediaDevices?.getUserMedia) {
 }
 
 // warm up the text reader in the background so the first scan is quick
-setTimeout(() => { getWorker().catch(() => {}); }, 1500);
+setTimeout(() => { getWorker().catch(() => {}); getBarcode().catch(() => {}); }, 1500);
 
 /* ---------------- boot ---------------- */
 render();

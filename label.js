@@ -88,5 +88,49 @@
     };
   }
 
-  root.Label = { readLabel, certOf, gradeOf };
+  /* ---------- name spell-check ----------
+     The camera sometimes misreads a letter or two (CHARIZARO, UMBRE0N). Each word of the name is
+     compared with real Pokémon names and the Tier 1 character lists, and snapped to the closest one
+     when it is only a letter or two off. Card terms (ex, VMAX, HOLO…) are left alone. */
+  const KEEP = new Set("EX GX V VMAX VSTAR HOLO PRIME LV X FULL ART SPECIAL ILLUSTRATION RARE EDITION 1ST SHADOWLESS REVERSE REV FOIL TEAM ROCKET'S DARK LIGHT SHINING CRYSTAL GOLD STAR DELTA MEGA M RADIANT ALOLAN GALARIAN HISUIAN PALDEAN TAG TRAINER GALLERY ENCHANTED PROMO BREAK LEGEND BABY BLACK STAR SECRET ALT ALTERNATE TERA AND THE OF".split(" "));
+  let DICT = null;
+  function dict(extra) {
+    const words = new Set();
+    const add = n => String(n).toUpperCase().split(/[\s\-]+/).forEach(w => { if (w.replace(/[^A-Z]/g, "").length >= 3) words.add(w.replace(/[^A-Z'.]/g, "")); });
+    (root.POKEMON_NAMES || []).forEach(add);
+    (extra || []).forEach(add);
+    return [...words];
+  }
+  function dist(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let low = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < low) low = cur[j];
+      }
+      if (low > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  const OCR_FIX = { "0": "O", "1": "I", "5": "S", "8": "B", "6": "G", "|": "I", "$": "S" };
+  function fixWord(w, words) {
+    const core = w.toUpperCase().replace(/[01568|$]/g, c => OCR_FIX[c]).replace(/[^A-Z'.]/g, "");
+    if (core.length < 4 || KEEP.has(core) || words.includes(core)) return w === core || /^[A-Z'.]+$/i.test(w) ? w : core;
+    const max = core.length >= 7 ? 2 : 1;
+    let best = null, bestD = max + 1, tie = false;
+    for (const d of words) {
+      const k = dist(core, d, max);
+      if (k < bestD) { best = d; bestD = k; tie = false; } else if (k === bestD) tie = true;
+    }
+    return best && !tie ? best : w;
+  }
+  function fixName(name, extraNames) {
+    if (!DICT || extraNames) DICT = dict(extraNames);
+    return String(name || "").split(/(\s+|-)/).map(t => /^\s+$|^-$/.test(t) || !t ? t : fixWord(t, DICT)).join("").trim();
+  }
+
+  root.Label = { readLabel, certOf, gradeOf, fixName };
 })(typeof window !== "undefined" ? window : globalThis);
