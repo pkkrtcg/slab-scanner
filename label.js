@@ -1,0 +1,92 @@
+// Reads the text OCR'd from a slab label: cert number, grader, grade, card name.
+(function (root) {
+  const GRADE_WORDS = "GEM\\s*-?\\s*MT|GEM\\s*MINT|PRISTINE|BLACK\\s*LABEL|MINT\\s*\\+?|NM\\s*-?\\s*MT\\s*\\+?|NEAR\\s*MINT|NM\\s*\\+?|EX\\s*-?\\s*MT\\s*\\+?|EX\\s*\\+?|VG\\s*-?\\s*EX\\s*\\+?|VG|GOOD|FAIR|POOR|PR|FR|GD";
+  const GRADE_RE = new RegExp("(" + GRADE_WORDS + ")\\s*[:\\-]?\\s*(10|[1-9](?:\\.5)?)(?![\\d.])", "i");
+
+  function certOf(text) {
+    // Cert numbers are 7 to 10 digits on their own (ignore years and card numbers).
+    const nums = (text.replace(/[Oo](?=\d)|(?<=\d)[Oo]/g, "0").match(/(?<![\d#\/])\d{7,10}(?![\d\/])/g) || []);
+    if (!nums.length) return "";
+    return nums.sort((a, b) => b.length - a.length)[0];
+  }
+
+  function companyOf(text, fallback) {
+    if (/\bPSA\b/i.test(text)) return "PSA";
+    if (/\bCGC\b/i.test(text)) return "CGC";
+    if (/BECKETT|\bBGS\b|\bBVG\b/i.test(text)) return "BGS";
+    if (/\bSGC\b/i.test(text)) return "SGC";
+    if (/\bTAG\b/.test(text)) return "TAG";
+    return fallback || "";
+  }
+
+  // Grade words, most specific first. Plain "EX" only counts right before a number on the same line
+  // (so a card called "Charizard ex" isn't read as an EX grade).
+  const WORDS = [["GEM MT",/GEM\s*-?\s*M(T|INT)/i],["PRISTINE",/PRISTINE/i],["BLACK LABEL",/BLACK\s*LABEL/i],["NM-MT",/NM\s*-\s*MT/i],["EX-MT",/EX\s*-\s*MT/i],["VG-EX",/VG\s*-\s*EX/i],["MINT",/\bMINT\b/],["NM",/\bNM\b/],["VG",/\bVG\b/],["GOOD",/\bGOOD\b/],["EX",/\bEX[ \t]*\+?[ \t]*(?:10|[1-9](?:\.5)?)\b/]];
+  const SAME_LINE = new RegExp("(" + GRADE_WORDS + ")[ \\t]*[:\\-]?[ \\t]*(10|[1-9](?:\\.5)?)(?![\\d.])", "i");
+  // PSA's scale: each grade word goes with one number, so the two can check each other.
+  const PSA_SCALE = { "GEM MT": 10, "MINT": 9, "NM-MT": 8, "NM": 7, "EX-MT": 6, "EX": 5, "VG-EX": 4, "VG": 3, "GOOD": 2, "FR": 1.5, "PR": 1 };
+  function gradeOf(text, company) {
+    const T = text.toUpperCase();
+    const w = WORDS.find(x => x[1].test(text));
+    let word = w ? w[0] : "";
+    if (!word && /\bFAIR\b|\bFR\b/.test(T)) word = "FR";
+    if (!word && /\bPOOR\b|\bPR\b/.test(T)) word = "PR";
+    const plus = word && new RegExp(w ? w[1].source + "\\s*\\+" : "$^", "i").test(text);
+
+    // the number: same line as the word, else a number that ends a line (PSA prints it under the word)
+    let num = "";
+    const m = text.match(SAME_LINE);
+    if (m && !/^ex$/.test(m[1].trim())) num = m[2];
+    if (!num) for (const l of text.split(/\n/)) {
+      const n = l.match(/(?:^|\s)(10|[1-9](?:\.5)?)\s*$/);
+      if (n && !/#\s?\d+\s*$/.test(l)) { num = n[1]; break; }
+    }
+
+    if (!num && /\bAUTH(ENTIC)?\b/.test(T)) return { word: "AUTHENTIC", grade: "A", sure: true };
+
+    if ((company || "PSA") === "PSA" && word && PSA_SCALE[word] != null) {
+      const expected = PSA_SCALE[word] + (plus && PSA_SCALE[word] < 10 ? 0.5 : 0);
+      if (!num) return { word: word + (plus ? "+" : ""), grade: String(expected), sure: false, from: "word" };
+      if (Math.floor(Number(num)) !== Math.floor(expected)) return { word, grade: String(expected), sure: false, from: "word (number misread as " + num + ")" };
+      return { word: word + (plus ? "+" : ""), grade: num, sure: true };
+    }
+    if (num) return { word, grade: num, sure: !!word };
+    return word ? { word, grade: "", sure: false } : null;
+  }
+  const stripGrade = s => s.replace(new RegExp(SAME_LINE.source, "gi"), (m, w) => /^ex$/.test(w.trim()) ? m.replace(/\s*(10|[1-9](\.5)?)$/, "") : " ").replace(/\s(10|[1-9](?:\.5)?)\s*$/, "").replace(/\b(GEM\s*-?\s*M(T|INT)|PRISTINE|NM\s*-\s*MT|EX\s*-\s*MT|VG\s*-\s*EX|MINT)\b/gi, " ").replace(/\s+/g, " ").trim();
+
+  // PSA-style lines: "2023 POKEMON SV OBSIDIAN FLAMES" / "#223 CHARIZARD ex" / "SPECIAL ILLUSTRATION RARE"
+  function nameOf(lines) {
+    const hashLine = lines.find(l => /#\s?[A-Z]{0,4}\d+/i.test(l));
+    if (hashLine) {
+      const n = stripGrade(hashLine.replace(/^.*?#\s?[A-Z]{0,4}[\d\/]+\s*/i, ""));
+      if (n.length >= 3) return n;
+    }
+    const cand = lines.filter(l => /[a-z]{3}/i.test(l) && !/^\d{4}\b/.test(l) && !GRADE_RE.test(l));
+    return stripGrade(cand.sort((a, b) => b.length - a.length)[0] || lines[0] || "");
+  }
+
+  function readLabel(raw, fallbackCompany) {
+    const text = String(raw || "").replace(/[|_~`]/g, " ").replace(/[ \t]+/g, " ");
+    const lines = text.split(/\n+/).map(s => s.trim()).filter(s => s.replace(/[^a-z0-9]/gi, "").length >= 2);
+    const cert = certOf(text);
+    const company = companyOf(text, fallbackCompany);
+    const g = gradeOf(text, company);
+    const desc = lines.filter(l => !(cert && l.replace(/\D/g, "") === cert)).join(" ").replace(cert, "").replace(/\s+/g, " ").trim();
+    const year = (desc.match(/\b(199\d|20[0-3]\d)\b/) || [])[1] || "";
+    const setLine = lines.find(l => /\b(199\d|20[0-3]\d)\b/.test(l)) || "";
+    return {
+      cert,
+      company,
+      grade: g ? g.grade : "",
+      gradeWord: g ? g.word : "",
+      gradeSure: !!(g && g.sure),
+      name: nameOf(lines.filter(l => !(cert && l.includes(cert)))),
+      set: stripGrade(setLine.replace(/\b(199\d|20[0-3]\d)\b/, "")),
+      year,
+      desc
+    };
+  }
+
+  root.Label = { readLabel, certOf, gradeOf };
+})(typeof window !== "undefined" ? window : globalThis);

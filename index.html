@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slab Scanner</title>
+<meta name="description" content="Point your phone at graded slabs and sort them into Tier 1, Tier 2 or Miscellaneous automatically.">
+<meta name="theme-color" content="#d7263d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Slab Scanner">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#17181c;--mute:#5d6170;--line:#e3e5ea;--card:#f6f7f9;--red:#d7263d;--gold:#f2b705;--goldbg:#fff6d6;--blue:#3d6df2;--bluebg:#e6edff;--grey:#8a8f9c;--greybg:#eef0f3}
+@media(prefers-color-scheme:dark){:root{--bg:#101114;--ink:#eef0f4;--mute:#a3a8b6;--line:#2a2d35;--card:#181a20;--goldbg:#2c2508;--bluebg:#121c38;--greybg:#1d1f25}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+h1,h2,h3{margin:0;line-height:1.1;font-weight:800}
+header{background:var(--red);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:5}
+header h1{font-size:22px}
+header .pill{font-size:12px;font-weight:600;background:rgba(255,255,255,.18);border-radius:99px;padding:4px 10px;white-space:nowrap}
+main{max-width:900px;margin:0 auto;padding:0 0 calc(env(safe-area-inset-bottom) + 24px)}
+.cam{position:relative;background:#000;aspect-ratio:3/4;max-height:62vh;width:100%;overflow:hidden}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.guide{position:absolute;left:5%;right:5%;top:12%;height:30%;border:3px solid rgba(255,255,255,.9);border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);transition:border-color .2s}
+.guide.hit{border-color:#3ddc84}
+.guide span{position:absolute;left:0;right:0;bottom:-30px;text-align:center;color:#fff;font-size:14px;font-weight:600;text-shadow:0 1px 3px #000}
+.camtools{position:absolute;right:10px;bottom:10px;display:flex;gap:8px}
+.camtools button{background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.35)}
+.start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;text-align:center;padding:24px;background:#141518}
+.start p{margin:0;max-width:32ch;color:#c9ccd4;font-size:15px}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
+.flash.on{opacity:.55;transition:none}
+button,select,input[type=text]{font:600 16px inherit;font-family:inherit;min-height:44px;border-radius:10px;border:2px solid transparent;padding:0 16px}
+button{background:var(--ink);color:var(--bg);cursor:pointer}
+button.big{background:var(--red);color:#fff;font-size:18px;min-height:54px;padding:0 28px}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+input[type=text]{width:100%;background:var(--card);color:var(--ink);border-color:var(--line);font-weight:400}
+#status{padding:10px 16px;font-size:15px;color:var(--mute);min-height:44px;border-bottom:1px solid var(--line)}
+#status.err{color:var(--red)}
+#last{margin:12px 16px 0;border-radius:12px;padding:12px 14px}
+#last b{display:block;font-size:20px;font-weight:800}
+#last .g{font-size:14px;color:var(--mute)}
+#last .gbig{font-size:30px;font-weight:800;line-height:1.15;margin-top:4px}
+.item .top{display:flex;gap:10px;align-items:center}
+.gb{flex:none;font-weight:800;font-size:15px;background:var(--ink);color:var(--bg);border-radius:8px;padding:4px 9px;white-space:nowrap}
+.gb.none{background:var(--red);color:#fff}
+.t1{background:var(--goldbg);border-left:8px solid var(--gold)}
+.t2{background:var(--bluebg);border-left:8px solid var(--blue)}
+.misc{background:var(--greybg);border-left:8px solid var(--grey)}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:14px 16px 6px;position:sticky;top:calc(env(safe-area-inset-top) + 48px);background:var(--bg);z-index:4}
+.tabs button{background:var(--card);color:var(--ink);border-color:var(--line);font-size:14px;padding:0 6px;display:flex;flex-direction:column;justify-content:center;line-height:1.15;min-height:54px}
+.tabs button b{font-size:20px}
+.tabs button[aria-pressed=true].tt1{background:var(--gold);color:#17181c;border-color:var(--gold)}
+.tabs button[aria-pressed=true].tt2{background:var(--blue);color:#fff;border-color:var(--blue)}
+.tabs button[aria-pressed=true].tmisc{background:var(--grey);color:#fff;border-color:var(--grey)}
+#list{padding:6px 16px}
+.item{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.item .nm{font-weight:700;line-height:1.3}
+.item .meta{font-size:13px;color:var(--mute)}
+.item .why{font-size:14px}
+.item .acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px}
+.item select,.item button{min-height:36px;font-size:13px;padding:0 10px;border-color:var(--line);background:var(--card);color:var(--ink)}
+.item a{font-size:13px;font-weight:600;color:var(--blue);min-height:36px;display:inline-flex;align-items:center}
+.empty{color:var(--mute);font-size:14px;padding:16px 0}
+section.box{padding:14px 16px;border-top:1px solid var(--line)}
+section.box h2{font-size:18px;margin-bottom:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row > input{flex:1 1 200px}
+details summary{font-weight:800;font-size:18px;min-height:44px;display:flex;align-items:center;cursor:pointer}
+.lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:8px}
+.lists label,.set label{font-size:14px;font-weight:600;display:block;margin-bottom:4px}
+textarea{width:100%;min-height:160px;font:15px/1.4 inherit;font-family:inherit;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+.set{display:grid;gap:12px;margin-top:8px}
+.set select{background:var(--card);color:var(--ink);border-color:var(--line)}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px}
+.chk input{width:22px;height:22px}
+.note{font-size:13px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){.flash,.guide{transition:none}}
+</style>
+</head>
+<body>
+<header><h1>Slab Scanner</h1><span class="pill" id="psaPill">PSA lookup: checking…</span></header>
+<main>
+  <div class="cam" id="cam">
+    <video id="video" playsinline muted autoplay></video>
+    <div class="guide" id="guide" hidden><span>Fit the slab label in the box</span></div>
+    <div class="flash" id="flash"></div>
+    <div class="camtools" id="camtools" hidden>
+      <button id="torch" hidden>Light</button>
+      <button id="pause">Pause</button>
+    </div>
+    <div class="start" id="start">
+      <h2>Point, hold, done</h2>
+      <p>Hold each slab so its label fills the box. It scans by itself and beeps when it's got one.</p>
+      <button class="big" id="go">Start scanning</button>
+      <p class="note" id="loadnote"></p>
+    </div>
+  </div>
+  <div id="status" role="status">Tap Start scanning to turn on the camera.</div>
+  <div id="last" hidden></div>
+
+  <div class="tabs" role="group" aria-label="Show tier">
+    <button class="tt1" data-t="t1" aria-pressed="true"><b id="n1">0</b>Tier 1</button>
+    <button class="tt2" data-t="t2" aria-pressed="false"><b id="n2">0</b>Tier 2</button>
+    <button class="tmisc" data-t="misc" aria-pressed="false"><b id="n3">0</b>Misc</button>
+  </div>
+  <div id="list"></div>
+
+  <section class="box">
+    <h2>Add by hand</h2>
+    <div class="row"><input type="text" id="manual" placeholder="Cert number or label text, e.g. 1999 Base Set Blastoise Holo PSA 8" aria-label="Cert number or label text"><button id="add">Add</button></div>
+  </section>
+
+  <section class="box">
+    <div class="row"><button class="ghost" id="csv">Export CSV</button><button class="ghost" id="copy">Copy list</button><button class="ghost" id="clear">Clear all</button></div>
+  </section>
+
+  <section class="box">
+    <details>
+      <summary>Settings &amp; tier lists</summary>
+      <div class="set">
+        <div><label for="defco">Grader when the label doesn't say</label>
+          <select id="defco"><option>PSA</option><option>CGC</option><option>BGS</option><option>SGC</option><option>TAG</option></select></div>
+        <label class="chk"><input type="checkbox" id="sound" checked> Beep when a slab is scanned</label>
+        <label class="chk"><input type="checkbox" id="usepsa" checked> Look up PSA certs for official details</label>
+      </div>
+      <p class="note">Tier 1 characters — one per line. Saved on this phone and re-sorts every slab.</p>
+      <div class="lists">
+        <div><label for="lp">Pokémon</label><textarea id="lp"></textarea></div>
+        <div><label for="ld">Disney</label><textarea id="ld"></textarea></div>
+        <div><label for="lo">One Piece</label><textarea id="lo"></textarea></div>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="ghost" id="restore">Restore original lists</button></div>
+      <h3 style="margin-top:16px;font-size:16px">Tier 1 · AC Goat List</h3>
+      <p class="note">Any Pokémon SIR / SAR, or any card of a listed character.</p>
+      <h3 style="margin-top:10px;font-size:16px">Tier 2 · AC Baby Goat List (Pokémon)</h3>
+      <p class="note" id="t2rules"></p>
+    </details>
+  </section>
+</main>
+<script src="rules.js"></script>
+<script src="label.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
