@@ -116,6 +116,16 @@ button{cursor:pointer;border:0;background:none;padding:0}
 .flag{color:var(--warn);font-weight:700}
 .caution{display:inline-block;margin-left:4px;padding:2px 8px;border-radius:999px;background:#fff1d6;color:#8a4b00;font-weight:800;font-size:12px;white-space:nowrap}
 .why.cwarn{background:#fff1d6;color:#5c3300}
+.srow{position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+.srow .row{position:relative;z-index:1;background:var(--sheet);border-bottom:0;transition:transform .2s ease;touch-action:pan-y}
+.sdel{position:absolute;inset:0 0 0 auto;width:100%;display:flex;align-items:center;justify-content:flex-end;padding-right:18px;background:#e0313f;color:#fff;font-weight:800;font-size:15px}
+.srow.far .sdel{background:#b81d2a}
+.clearTier{display:block;width:100%;margin:16px 0 4px;min-height:46px;border-radius:12px;background:var(--soft);color:#e0313f;font-weight:800;font-size:15px}
+.clearTier[data-armed]{background:#e0313f;color:#fff}
+#undo{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);z-index:40;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:#1d1f24;color:#fff;box-shadow:0 8px 30px #0006;transform:translateY(140%);transition:transform .25s ease;visibility:hidden}
+#undo.show{transform:none;visibility:visible}
+#undo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+#undo button{color:#ffd34d;font-weight:800;font-size:15px;padding:6px 8px}
 .empty{color:var(--mute);text-align:center;padding:28px 10px;font-size:15px}
 
 /* ---------- modals (detail, settings) ---------- */
@@ -200,6 +210,8 @@ button{cursor:pointer;border:0;background:none;padding:0}
   </div>
   <div id="list"></div>
 </section>
+
+<div id="undo" role="status"><span>Removed</span><button id="undoBtn">Undo</button></div>
 
 <!-- slab details -->
 <div class="modal" id="detail" aria-hidden="true">

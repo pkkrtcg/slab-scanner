@@ -74,7 +74,7 @@
     return null;
   }
 
-  const stripGrade = s => s.replace(new RegExp(SAME_LINE.source, "gi"), (m, w) => /^ex$/.test(w.trim()) ? m.replace(/\s*(10|[1-9](\.5)?)$/, "") : " ").replace(/\s(10|[1-9](?:\.5)?)\s*$/, "").replace(/\b(GEM\s*-?\s*M(T|INT)|PRISTINE|NM\s*-\s*MT|EX\s*-\s*MT|VG\s*-\s*EX|MINT)\b/gi, " ").replace(/\s+/g, " ").trim();
+  const stripGrade = s => s.replace(new RegExp(SAME_LINE.source, "gi"), (m, w) => /^ex$/.test(w.trim()) ? m.replace(/\s*(10|[1-9](\.5)?)$/, "") : " ").replace(/\s(10|[1-9](?:\.5)?)\s*$/, "").replace(/\b(GEM\s*-?\s*M(T|INT)|PRISTINE|NM\s*-\s*MT|EX\s*-\s*MT|VG\s*-\s*EX|MINT)\b/gi, " ").replace(/\s+GEM(\s*-?\s*M\w{0,3})?\s*$/i, "").replace(/\s+/g, " ").trim();
 
   // PSA-style lines: "2023 POKEMON SV OBSIDIAN FLAMES" / "#223 CHARIZARD ex" / "SPECIAL ILLUSTRATION RARE"
   // the edge of the slab often reads as junk like "11]" or "{18" in front of the first word
@@ -211,5 +211,5 @@
     return String(name || "").split(/(\s+|-)/).map(t => /^\s+$|^-$/.test(t) || !t ? t : fixWord(t, DICT)).join("").trim();
   }
 
-  root.Label = { readLabel, certOf, gradeOf, fixName, gradeFromBoxes, gradeAboveCert };
+  root.Label = { cleanName: n => dejunk(stripGrade(String(n || ""))), readLabel, certOf, gradeOf, fixName, gradeFromBoxes, gradeAboveCert };
 })(typeof window !== "undefined" ? window : globalThis);

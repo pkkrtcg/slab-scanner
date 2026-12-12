@@ -237,7 +237,7 @@ function render() {
   $("list").innerHTML = items.length ? items.map(s => {
     const p = placed(s);
     const flagged = s.certSure === false || !s.grade.grade || s.grade.sure === false;
-    return `<button class="row" data-open="${esc(s.id)}">
+    return `<div class="srow" data-id="${esc(s.id)}"><button class="sdel" data-del="${esc(s.id)}" tabindex="-1">Remove</button><button class="row" data-open="${esc(s.id)}">
       ${img(s)}
       <div>
         <div class="nm">${esc(s.name)}</div>
@@ -245,11 +245,84 @@ function render() {
         <div class="sub2">${s.cert ? "Cert " + esc(s.cert) : "No cert"}${flagged ? ' · <span class="flag">check</span>' : ""}${s.source === "PSA" ? " · PSA verified" : ""}</div>${Rules.caution(s) ? '<div class="sub2">' + cautionTag(s) + '</div>' : ""}
       </div>
       <div class="side"><span class="grade num${s.grade.grade && s.grade.sure !== false ? "" : " warn"}">${esc(gradeShort(s))}</span><span class="tier ${p.tier}">${esc(SHORT[p.tier])}</span></div>
-    </button>`;
-  }).join("") : `<div class="empty">${slabs.length ? "Nothing in " + esc(NAMES[view]) + " yet." : "Scanned slabs show up here."}</div>`;
+    </button></div>`;
+  }).join("") + (items.length > 1 || view !== "all" ? `<button class="clearTier" id="clearTier">Remove all ${view === "all" ? "" : esc(NAMES[view]) + " "}(${items.length})</button>` : "") : `<div class="empty">${slabs.length ? "Nothing in " + esc(NAMES[view]) + " yet." : "Scanned slabs show up here."}</div>`;
 }
 document.querySelector(".seg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { view = b.dataset.t; render(); } });
-$("list").addEventListener("click", e => { const r = e.target.closest("[data-open]"); if (r) openDetail(r.dataset.open); });
+$("list").addEventListener("click", e => {
+  if (Date.now() - swipedAt < 400) return;               // the tap that ended a swipe
+  const d = e.target.closest("[data-del]"); if (d) { removeSlabs([d.dataset.del]); return; }
+  const c = e.target.closest("#clearTier");
+  if (c) {
+    if (!c.dataset.armed) { c.dataset.armed = 1; c.textContent = "Tap again to remove " + c.textContent.replace(/^Remove all /, ""); setTimeout(() => { if (c.isConnected) render(); }, 3000); return; }
+    const ids = (view === "all" ? slabs : slabs.filter(s => placed(s).tier === view)).map(s => s.id);
+    removeSlabs(ids); return;
+  }
+  const open = document.querySelector(".srow.open");
+  if (open) { closeSwipe(open); return; }                  // first tap just closes an open row
+  const r = e.target.closest("[data-open]"); if (r) openDetail(r.dataset.open);
+});
+
+/* ---------------- removing: swipe left, Remove all, Undo ---------------- */
+let undoBuf = null, undoTimer, swipedAt = 0;
+function removeSlabs(ids) {
+  if (!ids.length) return;
+  const set = new Set(ids);
+  const gone = slabs.map((s, i) => ({ s, i })).filter(x => set.has(x.s.id));
+  finishUndo();
+  slabs = slabs.filter(s => !set.has(s.id)); save(); render();
+  undoBuf = { gone, photos: Object.fromEntries(ids.map(id => [id, photos[id]]).filter(x => x[1])) };
+  const u = $("undo");
+  u.querySelector("span").textContent = gone.length === 1 ? "Removed " + gone[0].s.name : "Removed " + gone.length + " slabs";
+  u.classList.add("show");
+  clearTimeout(undoTimer); undoTimer = setTimeout(finishUndo, 6000);
+}
+function finishUndo() {   // photos are only deleted for good once Undo is no longer offered
+  clearTimeout(undoTimer); $("undo").classList.remove("show");
+  if (!undoBuf) return;
+  for (const { s } of undoBuf.gone) { delete photos[s.id]; photoDB.del(s.id); }
+  undoBuf = null;
+}
+$("undoBtn").addEventListener("click", () => {
+  if (!undoBuf) return;
+  for (const { s, i } of undoBuf.gone.sort((a, b) => a.i - b.i)) if (!slabs.some(x => x.id === s.id)) slabs.splice(Math.min(i, slabs.length), 0, s);
+  Object.assign(photos, undoBuf.photos);
+  undoBuf = null; clearTimeout(undoTimer); $("undo").classList.remove("show");
+  save(); render();
+});
+const OPEN_W = 96;
+function closeSwipe(row) { const b = row.querySelector(".row"); b.style.transition = ""; b.style.transform = ""; row.classList.remove("open"); }
+(function swipe() {
+  let row = null, x0 = 0, y0 = 0, dx = 0, base = 0, mode = "";
+  const list = $("list");
+  list.addEventListener("touchstart", e => {
+    const r = e.target.closest(".srow"); if (!r || e.target.closest(".sdel")) { row = null; return; }
+    document.querySelectorAll(".srow.open").forEach(o => { if (o !== r) closeSwipe(o); });
+    row = r; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; mode = "";
+    base = r.classList.contains("open") ? -OPEN_W : 0;
+  }, { passive: true });
+  list.addEventListener("touchmove", e => {
+    if (!row) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!mode) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; mode = Math.abs(mx) > Math.abs(my) ? "h" : "v"; }
+    if (mode !== "h") return;
+    e.preventDefault();
+    dx = Math.min(0, base + mx);
+    const b = row.querySelector(".row"); b.style.transition = "none"; b.style.transform = `translateX(${dx}px)`;
+    row.classList.toggle("far", dx < -row.offsetWidth * 0.5);
+  }, { passive: false });
+  list.addEventListener("touchend", () => {
+    if (!row || mode !== "h") { row = null; return; }
+    swipedAt = Date.now();
+    const b = row.querySelector(".row"); b.style.transition = "";
+    if (dx < -row.offsetWidth * 0.5) {                     // long swipe: remove straight away
+      b.style.transform = "translateX(-110%)"; const id = row.dataset.id;
+      setTimeout(() => removeSlabs([id]), 180);
+    } else if (dx < -OPEN_W / 2) { b.style.transform = `translateX(${-OPEN_W}px)`; row.classList.add("open"); }
+    else closeSwipe(row);
+    row.classList.remove("far"); row = null;
+  });
+})();
 
 /* ---------------- sheet ---------------- */
 const sheet = $("sheet");
@@ -365,7 +438,7 @@ function fillLists() { $("lp").value = lists.pokemon.join("\n"); $("ld").value =
 function readLists() {
   const p = id => $(id).value.split("\n").map(s => s.trim()).filter(Boolean);
   lists = { pokemon: p("lp"), disney: p("ld"), onepiece: p("lo") };
-  store.set("ss.lists", lists); slabs.forEach(reparse); save(); render();
+  store.set("ss.lists", lists); slabs.forEach(s => { if (s.source !== "PSA") { s.name = Label.cleanName(s.name) || s.name; s.set = Label.cleanName(s.set); } reparse(s); }); save(); render();
 }
 fillLists();
 ["lp", "ld", "lo"].forEach(id => $(id).addEventListener("change", readLists));
@@ -659,7 +732,7 @@ setTimeout(() => { getWorker().catch(() => {}); getBarcode().catch(() => {}); },
 
 /* ---------------- boot ---------------- */
 function updStart() { $("viewList").textContent = slabs.length ? `View my list (${slabs.length})` : "View my list"; }
-slabs.forEach(reparse); save(); // re-check saved slabs against the current tier rules
+slabs.forEach(s => { if (s.source !== "PSA") { s.name = Label.cleanName(s.name) || s.name; s.set = Label.cleanName(s.set); } reparse(s); }); save(); // re-check saved slabs against the current tier rules
 render(); updStart();
 photoDB.loadAll().then(render);
 checkPsa();
