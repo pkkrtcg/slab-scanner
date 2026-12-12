@@ -77,6 +77,8 @@
   const stripGrade = s => s.replace(new RegExp(SAME_LINE.source, "gi"), (m, w) => /^ex$/.test(w.trim()) ? m.replace(/\s*(10|[1-9](\.5)?)$/, "") : " ").replace(/\s(10|[1-9](?:\.5)?)\s*$/, "").replace(/\b(GEM\s*-?\s*M(T|INT)|PRISTINE|NM\s*-\s*MT|EX\s*-\s*MT|VG\s*-\s*EX|MINT)\b/gi, " ").replace(/\s+/g, " ").trim();
 
   // PSA-style lines: "2023 POKEMON SV OBSIDIAN FLAMES" / "#223 CHARIZARD ex" / "SPECIAL ILLUSTRATION RARE"
+  // the edge of the slab often reads as junk like "11]" or "{18" in front of the first word
+  const dejunk = s => String(s || "").replace(/^(?:[^A-Za-z\s]+\s+)+/, "").trim();
   function nameOf(lines) {
     const hashLine = lines.find(l => /#\s?[A-Z]{0,4}\d+/i.test(l));
     if (hashLine) {
@@ -95,6 +97,8 @@
 
   /* ---------- the grade is the number printed directly above the cert number ---------- */
   const gnum = t => {
+    // needs at least one real digit: a lone "|" or "l" is usually the slab's edge, not a 1
+    if (!/\d/.test(String(t || ""))) return "";
     const c = String(t || "").replace(/[Oo]/g, "0").replace(/[lI|!]/g, "1").replace(/[^\d.]/g, "");
     return /^(10|[1-9](\.5)?)$/.test(c) ? c : "";
   };
@@ -155,8 +159,8 @@
       grade: g ? g.grade : "",
       gradeWord: g ? g.word : "",
       gradeSure: !!(g && g.sure),
-      name: nameOf(lines.filter(l => !(cert && l.includes(cert)))),
-      set: stripGrade(setLine.replace(/\b(199\d|20[0-3]\d)\b/, "").replace(/#\s?[A-Z]{0,4}[\d\/]+/gi, "")),
+      name: dejunk(nameOf(lines.filter(l => !(cert && l.includes(cert))))),
+      set: dejunk(stripGrade(setLine.replace(/\b(199\d|20[0-3]\d)\b/, "").replace(/#\s?[A-Z]{0,4}[\d\/]+/gi, ""))),
       year,
       desc
     };

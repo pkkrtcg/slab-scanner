@@ -83,17 +83,20 @@
     const exEra = y ? (y >= 2003 && y <= 2007) : /\bpokemon\s+ex\s+[a-z]/i.test(line) && cardEx;
     if (cardEx && exEra) f.silver_border_ex = true;
     // Ultra Rare / SR cards are full arts too (that's how PSA labels modern full arts)
-    const urSr = /ultra\s?rare|super\s?rare|\bsr\b/i.test(line);
-    if (!mega) f.full_art_mega = false;
-    if (mega && urSr && !f.sir_sar) f.full_art_mega = true;
+    const urSr = /(\bu|\b)l?tra\s?rare|super\s?rare|\bsr\b/i.test(line);
+    // Tier 2 "Full Art Megas" are the XY era ones (M ___ EX, 2014-2017). The new Mega ___ ex full arts
+    // (Ultra Rare / SR, 2025 on) are modern full arts: Tier 3.
+    const xyMega = y ? y <= 2019 : !/\bmega\b(?!\s+(evolution|brave|symphonia|dream)\b)/i.test(line);
+    if (!mega || !xyMega) f.full_art_mega = false;
+    if (mega && xyMega && urSr && !f.sir_sar) f.full_art_mega = true;
     if (f.full_art_mega) f.mid_era_full_art = false;
     f.v_full_art = fullArt && isV;
     f.hyper_rare = !!f.hyper_rare_star || /hyper\s?rare|gold\s?rare|\bur\b/i.test(line) || (/\bgold\b/i.test(line) && !f.gold_star);
     delete f.hyper_rare_star;
     f.secret_rare = /\bsecret\b|rainbow|\bhr\b/i.test(line);
     f.modern_full_art = !f.mid_era_full_art && !f.v_full_art && !f.full_art_mega &&
-      (/ultra\s?rare|super\s?rare|\bsr\b/i.test(line) || (fullArt && (!y || y >= 2020)));
-    f.half_art_mega = mega && exTok && !fullArt && !f.full_art_mega && !f.sir_sar && !f.ir_ar && !f.hyper_rare && !f.secret_rare;
+      (urSr || (fullArt && (!y || y >= 2020)));
+    f.half_art_mega = mega && exTok && !fullArt && !urSr && !f.full_art_mega && !f.sir_sar && !f.ir_ar && !f.hyper_rare && !f.secret_rare;
     const special = f.sir_sar || f.ir_ar || f.alternate_art || f.vmax_alt_or_trainer_gallery || f.tag_team || fullArt ||
       f.hyper_rare || f.secret_rare || f.modern_full_art || f.gold_star;
     f.half_art_ex = cardEx && !mega && !special;
