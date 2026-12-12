@@ -22,7 +22,7 @@
     ["vmax_alt_or_trainer_gallery", "VMAX alt art / Trainer Gallery", /vmax.*alt|alt.*vmax|trainer\s?gallery|\btg\s?\d+/i],
     ["prime", "PRIME", /\bprime\b/i],
     ["triumphant", "Triumphant", /triumphant/i],
-    ["ir_ar", "Illustration Rare (IR) or Japanese Art Rare (AR)", /\b(ir|ar|chr|csr)\b|\bill(?:ust(?:ration|r)?|us)?\.?\s?rare|\bart\s?rare|character\s?(super\s?)?rare/i],
+    ["ir_ar", "Illustration Rare (IR), Art Rare (AR) or Character Rare (CHR)", /\b(ir|ar|chr|csr)\b|\bill(?:ust(?:ration|r)?|us)?\.?\s?rare|\bart\s?rare|character\s?(super\s?)?rare/i],
     ["mid_era_full_art", "Mid-era full art (BW / XY / SM)", /full\s?art/i]
   ];
 
@@ -68,11 +68,17 @@
 
     // ---- era-aware full arts: BW/XY/SM (2011-2019) stay Tier 2, SWSH/SV (2020+) are Tier 3 ----
     const y = Number((line.match(/\b(199\d|20[0-3]\d)\b/) || [])[1] || 0);
-    const fullArt = /full\s?art/i.test(line);
-    const isV = /\b(v|vstar|v-star)\b/i.test(line) && !/\bvmax\b/i.test(line);
+    // set names that contain V / VMAX / VSTAR / GX words, so they don't make every card in the set look like one
+    const noSet = line.replace(/\b(vstar\s+universe|vmax\s+climax|vmax\s+rising|vstar\s*(&|and)?\s*vmax\s+high\s+class|high\s+class\s+pack\s+gx|gx\s+ultra\s+shiny|gx\s+starter|v\s+starter|start\s+deck\s+v|v-?union|vmax\s+special\s+set|vstar\s+special\s+set)\b/ig, " ");
+    const faPrefix = /(^|[\s#\d])F\.?A\.?\s?\/\s?[A-Z]/i.test(line);
+    const fullArt = /full\s?art/i.test(line) || faPrefix;
+    const isV = /\b(v|vstar|v-star)\b/i.test(noSet) && !/\bvmax\b/i.test(noSet);
     // "MEGA EVOLUTION", "MEGA BRAVE", "MEGA SYMPHONIA", "MEGA DREAM" are set names, not Mega cards
     const mega = /\bmega\b(?!\s+(evolution|brave|symphonia|dream)\b)|\bm\s+[a-z]/i.test(line);
     const exTok = /\bex\b/i.test(line);
+    if (faPrefix) f.mid_era_full_art = true;
+    // A Japanese "FA/" card with no ex / GX / V / VMAX / VSTAR is a Character Rare (CHR) or Art Rare: Tier 2
+    if (faPrefix && !/\b(ex|gx|v|vmax|vstar|v-star|break|lv\.?\s?x)\b/i.test(noSet) && !mega && !f.sir_sar) f.ir_ar = true;
     if (f.mid_era_full_art) {
       const midEra = y ? (y >= 2011 && y <= 2019) : (/\bgx\b/i.test(line) || /\bEX\b/.test(line));
       if (!midEra || isV) f.mid_era_full_art = false;
@@ -102,7 +108,7 @@
       f.hyper_rare || f.secret_rare || f.modern_full_art || f.gold_star;
     f.half_art_ex = cardEx && !mega && !special;
     // half art GX / V / VMAX / VSTAR are Tier 3 like half art ex
-    f.half_art_rule = /\b(gx|v|vmax|vstar|v-star)\b/i.test(line) && !mega && !special && !urSr && !f.lv_x && !f.prime;
+    f.half_art_rule = /\b(gx|v|vmax|vstar|v-star)\b/i.test(noSet) && !mega && !special && !urSr && !f.lv_x && !f.prime;
     f.jp_shiny_ultra = /\bssr\b|shiny\s?super\s?rare/i.test(line) || (/japanese|\bjp\b/i.test(line) && /shiny\s?ultra\s?rare/i.test(line));
     f.first_edition = /1st\s?ed|first\s?ed/i.test(line);
     f.holo = /(\b|_)holo(foil)?\b/i.test(line) && !/rev(erse|\.)?\s?holo/i.test(line);

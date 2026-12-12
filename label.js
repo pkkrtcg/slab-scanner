@@ -77,7 +77,7 @@
 
   // PSA-style lines: "2023 POKEMON SV OBSIDIAN FLAMES" / "#223 CHARIZARD ex" / "SPECIAL ILLUSTRATION RARE"
   // the edge of the slab often reads as junk like "11]" or "{18" in front of the first word
-  const dejunk = s => String(s || "").replace(/^(?:[^A-Za-z\s]+\s+)+/, "").trim();
+  const dejunk = s => String(s || "").replace(/^(?:[^A-Za-z\s]+\s+)+/, "").replace(/^F\.?A\.?\s?\/\s?/i, "").trim();   // "FA/KOFFING" -> "KOFFING" (FA stays in the description)
   // a line that is the rarity (SPECIAL ILLUSTRATION RARE, ULTRA RARE ...) is never the card name
   const isRarityLine = l => /^\W*(SPECIAL|SHINY|SSR|ILLUS\w*|ULTRA|DOUBLE|HYPER|SECRET|SUPER\s+RARE|ART\s+RARE|RARE|HOLO|REV(ERSE)?\.?\s+HOLO|1ST\s+ED\w*|SHADOWLESS|PROMO)\b/i.test(dejunk(l));
   // the rarity line, tidied up even when the reader garbles part of it ("SPECIAL ILLUSTRATION FAH")
@@ -102,7 +102,7 @@
       if (n.length >= 3) return n;
     }
     // modern PSA labels: year + set on line 1, card name on line 2
-    const yi = lines.findIndex(l => /\b(199\d|20[0-3]\d)\b/.test(l) && /POK[EÉ]MON|DISNEY|LORCANA|ONE\s?PIECE|BANDAI/i.test(l));
+    const yi = lines.findIndex(l => /\b(199\d|20[0-3]\d)\b/.test(l) && /POK[EÉ]MON|P\.\s?M\.|\bJPN\b|DISNEY|LORCANA|ONE\s?PIECE|BANDAI/i.test(l));
     if (yi >= 0 && lines[yi + 1]) {
       const n = stripGrade(lines[yi + 1].replace(/#\s?[A-Z]{0,4}[\d\/]+/gi, ""));
       if ((n.match(/[A-Za-z]/g) || []).length >= 3 && !/^(SUPER|SPECIAL|ILLUSTRATION|ART|HOLO|1ST)\b/i.test(n)) return n;
@@ -169,7 +169,7 @@
     const desc = lines.filter(l => !(cert && l.replace(/\D/g, "") === cert)).join(" ").replace(cert, "").replace(/\s+/g, " ").trim();
     const year = (desc.match(/\b(199\d|20[0-3]\d)\b/) || [])[1] || "";
     const yearLines = lines.filter(l => /\b(199\d|20[0-3]\d)\b/.test(l));
-    const setLine = yearLines.find(l => /POK[EÉ]MON|DISNEY|LORCANA|ONE\s?PIECE|BANDAI|WOTC/i.test(l)) || yearLines[0] || "";
+    const setLine = yearLines.find(l => /POK[EÉ]MON|P\.\s?M\.|\bJPN\b|DISNEY|LORCANA|ONE\s?PIECE|BANDAI|WOTC/i.test(l)) || yearLines[0] || "";
     return {
       cert,
       company,

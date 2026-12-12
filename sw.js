@@ -1,5 +1,5 @@
 // Keeps the app and its text reader on the phone so it opens fast and works offline.
-const CACHE = "slab-scanner-v22";
+const CACHE = "slab-scanner-v23";
 const SHELL = ["./", "index.html", "rules.js", "names.js", "label.js", "app.js", "manifest.webmanifest", "icon-192.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
